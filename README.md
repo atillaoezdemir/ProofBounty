@@ -44,6 +44,8 @@ npm run compile
 npm test                 # all tests
 npm run test:solidity    # Solidity (Foundry-style) tests only
 npm run test:ts          # TypeScript tests only
+npm run test:relay       # relay tests
+npm test --prefix frontend  # dApp tests
 ```
 
 ## Repository layout
@@ -51,7 +53,8 @@ npm run test:ts          # TypeScript tests only
 ```
 contracts/    Solidity sources
 test/         Solidity (*.t.sol) and TypeScript (*.ts) tests
-scripts/      deployment scripts
+scripts/      scripts
+ignition/     deployment modules
 frontend/     dApp (setup: frontend/README.md)
 relay/        message relay server
 docs/         project documentation
