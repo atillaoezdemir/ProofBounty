@@ -11,7 +11,9 @@
     "compile": "hardhat build",
     "test": "hardhat test",
     "test:solidity": "hardhat test solidity",
-    "test:ts": "hardhat test nodejs"
+    "test:ts": "hardhat test nodejs",
+    "relay": "node relay/server.js",
+    "test:relay": "node --test relay/server.test.js"
   },
   "repository": {
     "type": "git",

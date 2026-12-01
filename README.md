@@ -53,6 +53,7 @@ contracts/    Solidity sources
 test/         Solidity (*.t.sol) and TypeScript (*.ts) tests
 scripts/      deployment scripts
 frontend/     dApp (setup: frontend/README.md)
+relay/        message relay server
 docs/         project documentation
 ```
 
