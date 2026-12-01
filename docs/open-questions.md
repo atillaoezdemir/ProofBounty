@@ -111,5 +111,7 @@ Gaps noticed while writing the docs. They are listed here so nobody fills them i
 
 - **Withheld messages.** The relay can hold back messages. Messages after the last anchored
   conversation hash can be dropped without anyone noticing. Who runs the relay in the demo?
+- **Blocked threads.** The relay checks no signatures, so anyone can append a message to a thread
+  and block it for the participants. Should the relay verify signatures and participants?
 - **Key derivation.** The derived key depends on deterministic wallet signatures, and a site that
   gets a user to sign the same message learns the key. Is this acceptable for the demo?

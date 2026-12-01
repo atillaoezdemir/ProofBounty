@@ -35,3 +35,6 @@
 
 # Relay messages
 /relay/data
+
+# Ignition deployments to the local node
+/ignition/deployments/chain-31337

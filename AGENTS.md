@@ -66,6 +66,7 @@ npm run compile          # compile contracts (hardhat build)
 npm test                 # run all tests
 npm run test:solidity    # Solidity tests only
 npm run test:ts          # TypeScript tests only
+npm run deploy:local     # deploy to a running local node (npx hardhat node)
 npm run relay            # start the message relay (D-38)
 npm run test:relay       # relay tests
 ```
@@ -75,7 +76,8 @@ npm run test:relay       # relay tests
 ```
 contracts/          contracts, interfaces/ (how they call each other), shared/, test/ (harnesses)
 test/               Solidity tests (*.t.sol) and TypeScript tests (*.ts)
-scripts/            deployment scripts
+scripts/            scripts
+ignition/modules/   deployment modules (S-08)
 frontend/           dApp (own package.json; npm test runs its Vitest tests)
 relay/              message relay server (D-38), no dependencies
 docs/               architecture, decisions, open questions

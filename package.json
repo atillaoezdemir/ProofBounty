@@ -13,7 +13,8 @@
     "test:solidity": "hardhat test solidity",
     "test:ts": "hardhat test nodejs",
     "relay": "node relay/server.js",
-    "test:relay": "node --test relay/server.test.js"
+    "test:relay": "node --test relay/server.test.js",
+    "deploy:local": "hardhat ignition deploy ignition/modules/KeyRegistry.ts --network localhost --reset"
   },
   "repository": {
     "type": "git",
