@@ -58,6 +58,8 @@ evaluation (see open-questions.md).
 | D-20 | 2026-11-15 | Off-chain messages are encrypted with the recipient's public key and signed with the sender's wallet key. | The channel does not need to be trusted; signatures give non-repudiation. |
 | D-21 | 2026-11-15 | Every message includes the hash of the previous message (hash chain). | Proves order and that nothing was removed. |
 | D-22 | 2026-11-15 | The latest conversation hash is anchored on-chain as an extra field in state-transition transactions that happen anyway (reveal, reject, dispute). | Almost no extra cost. |
+| D-38 | 2026-12-01 | For the demo, off-chain messages are delivered through a small relay server in the repository. It stores and returns the encrypted, signed messages of each conversation; clients verify them. | The channel does not need to be trusted (D-20, D-21). It runs with one command, without accounts or an external network, and sits behind an interface so that IPFS can replace it. |
+| D-39 | 2026-12-01 | Each user derives an X25519 encryption key pair from a wallet signature of a fixed message; the key registry stores the 32-byte public key. Messages are encrypted with X25519 and XChaCha20-Poly1305 and signed as EIP-712 typed data; the EIP-712 digest is the message hash. | Wallets offer no usable encryption API. The derived key is the same on every device and needs no storage, and the message hash can be anchored on-chain as is (D-22). |
 
 ## Lifecycle and arbitration
 

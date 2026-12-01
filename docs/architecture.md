@@ -199,7 +199,11 @@ Known gaps in these ideas are listed in [open-questions.md](open-questions.md).
 - The latest conversation hash is anchored on-chain as an extra field in state-transition
   transactions that happen anyway (reveal, reject, dispute) — at almost no extra cost.
 
-The concrete delivery channel for the demo is open.
+- For the demo, a small relay server stores and returns the encrypted, signed messages of each
+  conversation. It cannot read them, and clients detect any change it makes.
+- Each user derives an X25519 encryption key pair from a wallet signature of a fixed message and
+  publishes the public key in the key registry. Messages are encrypted with X25519 and
+  XChaCha20-Poly1305 and signed as EIP-712 typed data.
 
 ## 7. Submission lifecycle
 
