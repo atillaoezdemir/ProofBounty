@@ -2,14 +2,23 @@
 pragma solidity ^0.8.34;
 
 import {IKeyRegistry} from "./interfaces/IKeyRegistry.sol";
-import {NotImplemented} from "./shared/NotImplemented.sol";
 
+/// @notice Stores each user's X25519 public key (D-39). A user can replace their key at any time.
 contract KeyRegistry is IKeyRegistry {
-  function setKey(bytes calldata) external {
-    revert NotImplemented();
+  uint256 public constant KEY_LENGTH = 32;
+
+  mapping(address user => bytes publicKey) private keys;
+
+  error InvalidKeyLength();
+
+  function setKey(bytes calldata publicKey) external {
+    require(publicKey.length == KEY_LENGTH, InvalidKeyLength());
+    keys[msg.sender] = publicKey;
+    emit KeySet(msg.sender, publicKey);
   }
 
-  function keyOf(address) external view returns (bytes memory) {
-    revert NotImplemented();
+  /// @return The key, or empty bytes if the user has not set one.
+  function keyOf(address user) external view returns (bytes memory) {
+    return keys[user];
   }
 }
