@@ -53,6 +53,7 @@ Known gaps:
 
 ## Arbitration
 
+- Whether juror eligibility requires a minimum stake threshold beyond a nonzero stake.
 - Juror selection randomness method (and documenting its limitations).
 - Panel size.
 - Whether an appeal round is included.

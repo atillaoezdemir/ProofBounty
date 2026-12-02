@@ -270,6 +270,25 @@ Oracle.
   many random inputs), and scenario tests: honest majority, colluding minority, non-revealing
   jurors, company never responding, etc.
 
+### Juror staking implementation
+
+Jurors call `registerJuror()` once, then `stake()` with a nonzero amount of testnet ETH (D-35).
+`unstake(amount)` returns some or all of their stake when they have no active panel locks.
+Registration persists after a full withdrawal, so jurors can stake again without a second pool
+entry. `getJuror`, `getJurorCount`, and `getJurorAt` expose the records and indexed registration
+pool. A zero-stake record is not eligible for a panel; a minimum stake threshold, if any, is open.
+
+The staking foundation for #7 provides internal `_lockJurorStake(disputeId, juror)` and
+`_unlockJurorStake(disputeId, juror)` hooks. A lock blocks withdrawal of the juror's entire stake,
+including later top-ups. Each dispute has its own lock; every active panel must release its lock
+before withdrawal is possible. Duplicate locks and releases of nonexistent locks revert. The
+hooks have no external entry point in the production contract. A test harness exercises them
+without introducing a privileged panel manager.
+
+Panel selection (#8) will call the lock hook when assigning a juror. Settlement must apply any
+rewards and penalties before calling the unlock hook. `openDispute` remains a skeleton until #8;
+this staking change does not select panels, settle disputes, or implement incentives.
+
 ## 9. Future work
 
 - **Privacy-preserving KYC** via zero-knowledge credentials (proving "I am verified" without
