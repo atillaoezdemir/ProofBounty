@@ -137,10 +137,9 @@ mechanism is open.
 ### 4.9 Simulated KYC
 
 *KYC* ("know your customer") is identity verification, typically including a sanctions check. Every
-whitehat needs it to submit a report. In this project KYC is **simulated**: a mock verifier contract issues
-on-chain *attestations* (signed statements such as "verified, not sanctioned") to whitehat
-addresses. There is no real KYC provider and no external connection. The bounty contract only
-checks whether an attestation exists.
+whitehat goes through it. In a real deployment, external services would do this. In this project
+the dApp only shows placeholder buttons and information for it; the platform contracts store and
+check nothing about KYC.
 
 ## 5. Metadata protection (open)
 
@@ -175,7 +174,6 @@ Known gaps in these ideas are listed in [open-questions.md](open-questions.md).
 - Rejection reasons (as hash)
 - Payments
 - Arbitration data: stakes, vote commitments, rulings
-- KYC attestations (simulated)
 - Public encryption keys
 - Reputation counters
 
@@ -204,8 +202,7 @@ The concrete delivery channel for the demo is open.
 ## 7. Submission lifecycle
 
 1. The company posts a bounty and locks the reward.
-2. The whitehat commits the report hash, pays the submission bond, and must hold a KYC
-   attestation.
+2. The whitehat commits the report hash and pays the submission bond.
 3. The whitehat delivers the encrypted report off-chain and marks it as revealed on-chain.
 4. **Decision period** (e.g. 14 days):
    - **accept** → payout (exact timing is open);

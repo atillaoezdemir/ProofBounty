@@ -3,7 +3,6 @@ pragma solidity ^0.8.34;
 
 import {Arbitration} from "../contracts/Arbitration.sol";
 import {BountyEscrow} from "../contracts/BountyEscrow.sol";
-import {KycVerifier} from "../contracts/KycVerifier.sol";
 import {Submissions} from "../contracts/Submissions.sol";
 import {Linked} from "../contracts/shared/Linked.sol";
 import {Test} from "forge-std/Test.sol";
@@ -16,7 +15,7 @@ contract LinkedTest is Test {
   function setUp() public {
     escrow = new BountyEscrow();
     arbitration = new Arbitration();
-    submissions = new Submissions(escrow, arbitration, new KycVerifier());
+    submissions = new Submissions(escrow, arbitration);
   }
 
   function test_LinkOnce() public {

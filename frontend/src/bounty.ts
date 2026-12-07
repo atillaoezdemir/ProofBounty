@@ -13,7 +13,6 @@ export interface BountyParams {
   decisionPeriod: bigint;
   appealPeriod: bigint;
   noticePeriod: bigint;
-  requiresKyc: boolean;
 }
 
 /** Mirrors IBountyEscrow.Bounty. */
