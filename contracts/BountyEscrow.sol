@@ -10,6 +10,7 @@ contract BountyEscrow is IBountyEscrow, Linked {
   error RewardMismatch();
   error InvalidPeriod();
   error InvalidBondAmount();
+  error InvalidVersionHashes();
 
   // 1-based so bountyId == 0 always maps to an empty Bounty record.
   uint256 private nextBountyId = 1;
@@ -18,11 +19,18 @@ contract BountyEscrow is IBountyEscrow, Linked {
   function createBounty(BountyParams calldata params) external payable returns (uint256 bountyId) {
     require(params.reward != 0, InvalidReward());
     require(msg.value == params.reward, RewardMismatch());
-    require(params.decisionPeriod != 0 && params.appealPeriod != 0, InvalidPeriod());
+    require(
+      params.revealPeriod != 0 &&
+        params.decisionPeriod != 0 &&
+        params.appealPeriod != 0 &&
+        params.noticePeriod != 0,
+      InvalidPeriod()
+    );
     require(
       params.submissionBond != 0 && params.rejectionBond != 0 && params.disputeBond != 0,
       InvalidBondAmount()
     );
+    require(params.versionHashes.length != 0, InvalidVersionHashes());
 
     bountyId = nextBountyId++;
     bounties[bountyId] = Bounty({company: msg.sender, open: true, params: params});

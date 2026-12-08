@@ -117,8 +117,15 @@ contract BountyEscrowTest is Test {
     assertEq(COMPANY.balance, 100 ether);
   }
 
-  function test_CreateBountyRevertsOnZeroDecisionOrAppealPeriod() public {
+  function test_CreateBountyRevertsOnZeroPeriods() public {
     IBountyEscrow.BountyParams memory params = _defaultParams(1 ether);
+    params.revealPeriod = 0;
+
+    vm.prank(COMPANY);
+    vm.expectRevert(BountyEscrow.InvalidPeriod.selector);
+    escrow.createBounty{value: 1 ether}(params);
+
+    params = _defaultParams(1 ether);
     params.decisionPeriod = 0;
 
     vm.prank(COMPANY);
@@ -127,6 +134,13 @@ contract BountyEscrowTest is Test {
 
     params = _defaultParams(1 ether);
     params.appealPeriod = 0;
+
+    vm.prank(COMPANY);
+    vm.expectRevert(BountyEscrow.InvalidPeriod.selector);
+    escrow.createBounty{value: 1 ether}(params);
+
+    params = _defaultParams(1 ether);
+    params.noticePeriod = 0;
 
     vm.prank(COMPANY);
     vm.expectRevert(BountyEscrow.InvalidPeriod.selector);
@@ -164,21 +178,17 @@ contract BountyEscrowTest is Test {
     assertEq(escrow.getBounty(1).company, address(0));
   }
 
-  function test_CreateBountyAllowsZeroRevealOrNoticePeriodAndEmptyVersions() public {
-    IBountyEscrow.BountyParams memory params = _defaultParams(2 ether);
-    params.revealPeriod = 0;
-    params.noticePeriod = 0;
+  function test_CreateBountyRevertsOnEmptyVersionHashes() public {
+    IBountyEscrow.BountyParams memory params = _defaultParams(1 ether);
     params.versionHashes = new bytes32[](0);
 
     vm.prank(COMPANY);
-    uint256 bountyId = escrow.createBounty{value: 2 ether}(params);
+    vm.expectRevert(BountyEscrow.InvalidVersionHashes.selector);
+    escrow.createBounty{value: 1 ether}(params);
 
-    IBountyEscrow.Bounty memory stored = escrow.getBounty(bountyId);
-    assertEq(stored.company, COMPANY);
-    assertTrue(stored.open);
-    assertEq(stored.params.revealPeriod, 0);
-    assertEq(stored.params.noticePeriod, 0);
-    assertEq(stored.params.versionHashes.length, 0);
+    assertEq(address(escrow).balance, 0);
+    assertEq(COMPANY.balance, 100 ether);
+    assertEq(escrow.getBounty(1).company, address(0));
   }
 
   function test_UnimplementedFunctionsStillRevert() public {
@@ -205,25 +215,31 @@ contract BountyEscrowTest is Test {
 
   function testFuzz_CreateBountyLocksRewardAndStoresParams(
     uint96 reward,
+    uint64 revealPeriod,
     uint64 decisionPeriod,
     uint64 appealPeriod,
+    uint64 noticePeriod,
     uint96 submissionBond,
     uint96 rejectionBond,
-    uint96 disputeBond
+    uint96 disputeBond,
+    uint8 versionCount
   ) public {
     uint256 boundedReward = bound(uint256(reward), 1, 100 ether);
-    uint64 boundedDecision = uint64(bound(uint256(decisionPeriod), 1, 365 days));
-    uint64 boundedAppeal = uint64(bound(uint256(appealPeriod), 1, 365 days));
-    uint256 boundedSubBond = bound(uint256(submissionBond), 1, 10 ether);
-    uint256 boundedRejBond = bound(uint256(rejectionBond), 1, 10 ether);
-    uint256 boundedDispBond = bound(uint256(disputeBond), 1, 10 ether);
+    uint256 boundedVersionCount = bound(uint256(versionCount), 1, 5);
+    bytes32[] memory versionHashes = new bytes32[](boundedVersionCount);
+    for (uint256 i = 0; i < boundedVersionCount; i++) {
+      versionHashes[i] = keccak256(abi.encode(i));
+    }
 
     IBountyEscrow.BountyParams memory params = _defaultParams(boundedReward);
-    params.decisionPeriod = boundedDecision;
-    params.appealPeriod = boundedAppeal;
-    params.submissionBond = boundedSubBond;
-    params.rejectionBond = boundedRejBond;
-    params.disputeBond = boundedDispBond;
+    params.versionHashes = versionHashes;
+    params.revealPeriod = uint64(bound(uint256(revealPeriod), 1, 365 days));
+    params.decisionPeriod = uint64(bound(uint256(decisionPeriod), 1, 365 days));
+    params.appealPeriod = uint64(bound(uint256(appealPeriod), 1, 365 days));
+    params.noticePeriod = uint64(bound(uint256(noticePeriod), 1, 365 days));
+    params.submissionBond = bound(uint256(submissionBond), 1, 10 ether);
+    params.rejectionBond = bound(uint256(rejectionBond), 1, 10 ether);
+    params.disputeBond = bound(uint256(disputeBond), 1, 10 ether);
 
     vm.prank(COMPANY);
     uint256 bountyId = escrow.createBounty{value: boundedReward}(params);
@@ -233,11 +249,14 @@ contract BountyEscrowTest is Test {
     assertEq(stored.company, COMPANY);
     assertTrue(stored.open);
     assertEq(stored.params.reward, boundedReward);
-    assertEq(stored.params.decisionPeriod, boundedDecision);
-    assertEq(stored.params.appealPeriod, boundedAppeal);
-    assertEq(stored.params.submissionBond, boundedSubBond);
-    assertEq(stored.params.rejectionBond, boundedRejBond);
-    assertEq(stored.params.disputeBond, boundedDispBond);
+    assertEq(stored.params.versionHashes.length, boundedVersionCount);
+    assertEq(stored.params.revealPeriod, params.revealPeriod);
+    assertEq(stored.params.decisionPeriod, params.decisionPeriod);
+    assertEq(stored.params.appealPeriod, params.appealPeriod);
+    assertEq(stored.params.noticePeriod, params.noticePeriod);
+    assertEq(stored.params.submissionBond, params.submissionBond);
+    assertEq(stored.params.rejectionBond, params.rejectionBond);
+    assertEq(stored.params.disputeBond, params.disputeBond);
     assertEq(address(escrow).balance, boundedReward);
     assertEq(COMPANY.balance, 100 ether - boundedReward);
   }
