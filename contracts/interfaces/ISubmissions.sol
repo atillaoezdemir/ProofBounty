@@ -30,10 +30,12 @@ interface ISubmissions {
     address indexed whitehat,
     bytes32 commitment
   );
-  event Revealed(uint256 indexed submissionId, bytes32 conversationHash);
+  event RevealWindowOpened(uint256 indexed submissionId, uint64 deadline);
+  event Revealed(uint256 indexed submissionId, bytes32 conversationHash, bytes32 ciphertextHash);
   event Accepted(uint256 indexed submissionId);
   event Rejected(uint256 indexed submissionId, bytes32 reasonHash, bytes32 conversationHash);
   event Disputed(uint256 indexed submissionId, uint256 indexed disputeId, bytes32 conversationHash);
+  event CompanyTimedOut(uint256 indexed submissionId, uint256 indexed disputeId);
   event Finalized(uint256 indexed submissionId, Status status);
 
   // Whitehat
@@ -44,8 +46,13 @@ interface ISubmissions {
     bytes32 commitment
   ) external payable returns (uint256 submissionId);
 
-  /// @notice Marks the report as delivered off-chain and starts the decision period.
-  function markRevealed(uint256 submissionId, bytes32 conversationHash) external;
+  /// @notice Starts the head report's decision window using a signed ciphertext delivery receipt.
+  function markRevealed(
+    uint256 submissionId,
+    bytes32 conversationHash,
+    bytes32 ciphertextHash,
+    bytes calldata receiptSignature
+  ) external;
 
   /// @notice Disputes a rejection within the appeal period. msg.value must equal the dispute bond.
   function dispute(uint256 submissionId, bytes32 conversationHash) external payable;
@@ -64,10 +71,16 @@ interface ISubmissions {
 
   // Anyone
 
-  /// @notice Applies the outcome once the current period has ended.
+  /// @notice Advances an expired head or settles a queued submission after payout.
   function finalize(uint256 submissionId) external;
 
+  /// @notice An unactivated queued submission has a deadline of zero.
   function getSubmission(uint256 submissionId) external view returns (Submission memory);
+
+  function queueHead(uint256 bountyId) external view returns (uint256);
+
+  /// @notice Withdraws the caller's credited submission and rejection bonds.
+  function claimBonds() external;
 
   // Arbitration
 
