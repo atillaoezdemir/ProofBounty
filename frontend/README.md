@@ -62,8 +62,10 @@ The **Messages** section is the prototype of the off-chain messages (D-20, D-21,
 
 1. Click **Create messaging key**. The wallet signs a fixed message, the dApp derives an X25519
    key pair from the signature and registers the public key in the key registry (one
-   transaction). In later sessions, **Unlock messages** asks for the signature again.
-2. Enter the address of another account that has created its key. Both accounts share one
+   transaction). After a reload, **Unlock messages** asks for the signature again; the key is kept in memory
+   only, per account, until the tab closes or the wallet disconnects.
+2. Enter the address of another account that has created its key. The dApp remembers it per
+   account. Both accounts share one
    conversation in the prototype.
 3. Messages are encrypted for both participants, signed as EIP-712 typed data and linked by the
    hash of the previous message. The dApp verifies the whole conversation on every load and shows

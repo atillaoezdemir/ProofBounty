@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { type Address, type Hex, isAddress, isAddressEqual } from "viem";
 import { useConnection, useReadContract, useSignTypedData } from "wagmi";
 import { KEY_REGISTRY_ADDRESS, RELAY_URL, keyRegistryAbi } from "../contracts";
@@ -8,7 +8,7 @@ import { decrypt } from "../messaging/encryption";
 import type { KeyPair } from "../messaging/keys";
 import { createRelayTransport } from "../messaging/relay";
 import { composeMessage, verifyThread } from "../messaging/thread";
-import { useMessagingKey } from "../messaging/useMessagingKey";
+import { forgetMessagingKeys, useMessagingKey } from "../messaging/useMessagingKey";
 import { appChain } from "../wagmi";
 import "./Messages.css";
 
@@ -16,14 +16,24 @@ const transport = createRelayTransport(RELAY_URL);
 
 /** Prototype of the encrypted, signed off-chain messages (issue #11). */
 export function Messages() {
-  const { address, chainId } = useConnection();
+  const { address, chainId, isDisconnected } = useConnection();
+  useEffect(() => {
+    if (isDisconnected) forgetMessagingKeys();
+  }, [isDisconnected]);
+
   if (!address || chainId !== appChain.id) return null;
   return <MessagesPanel key={address} address={address} />;
 }
 
 function MessagesPanel({ address }: { address: Address }) {
   const key = useMessagingKey(address);
-  const [peer, setPeer] = useState("");
+  const peerStorageKey = `proofbounty:peer:${address.toLowerCase()}`;
+  const [peer, setPeerState] = useState(() => localStorage.getItem(peerStorageKey) ?? "");
+
+  function setPeer(value: string) {
+    setPeerState(value);
+    if (isAddress(value)) localStorage.setItem(peerStorageKey, value);
+  }
 
   let body;
   if (key.registryError) {
