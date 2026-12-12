@@ -4,20 +4,17 @@ pragma solidity ^0.8.34;
 import {ISubmissions} from "./interfaces/ISubmissions.sol";
 import {IArbitration} from "./interfaces/IArbitration.sol";
 import {IBountyEscrow} from "./interfaces/IBountyEscrow.sol";
-import {IKycVerifier} from "./interfaces/IKycVerifier.sol";
 import {NotImplemented} from "./shared/NotImplemented.sol";
 
 contract Submissions is ISubmissions {
   IBountyEscrow public immutable escrow;
   IArbitration public immutable arbitration;
-  IKycVerifier public immutable kycVerifier;
 
   error NotArbitration();
 
-  constructor(IBountyEscrow escrow_, IArbitration arbitration_, IKycVerifier kycVerifier_) {
+  constructor(IBountyEscrow escrow_, IArbitration arbitration_) {
     escrow = escrow_;
     arbitration = arbitration_;
-    kycVerifier = kycVerifier_;
   }
 
   function commit(uint256, bytes32) external payable returns (uint256) {

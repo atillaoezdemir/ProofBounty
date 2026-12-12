@@ -77,7 +77,7 @@ npm run test:relay       # relay tests
 contracts/          contracts, interfaces/ (how they call each other), shared/, test/ (harnesses)
 test/               Solidity tests (*.t.sol) and TypeScript tests (*.ts)
 scripts/            scripts
-ignition/modules/   deployment modules (S-08)
+ignition/modules/   deployment modules (S-09)
 frontend/           dApp (own package.json; npm test runs its Vitest tests)
 relay/              message relay server (D-38), no dependencies
 docs/               architecture, decisions, open questions

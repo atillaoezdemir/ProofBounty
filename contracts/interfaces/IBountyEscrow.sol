@@ -16,7 +16,6 @@ interface IBountyEscrow {
     uint64 decisionPeriod;
     uint64 appealPeriod;
     uint64 noticePeriod; // delay between requestWithdrawal and withdraw
-    bool requiresKyc;
   }
 
   struct Bounty {
