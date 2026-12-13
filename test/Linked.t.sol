@@ -15,7 +15,7 @@ contract LinkedTest is Test {
   function setUp() public {
     escrow = new BountyEscrow();
     arbitration = new Arbitration();
-    submissions = new Submissions(escrow, arbitration);
+    submissions = new Submissions(escrow, arbitration, address(0xD1));
   }
 
   function test_LinkOnce() public {

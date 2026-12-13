@@ -4,49 +4,318 @@ pragma solidity ^0.8.34;
 import {ISubmissions} from "./interfaces/ISubmissions.sol";
 import {IArbitration} from "./interfaces/IArbitration.sol";
 import {IBountyEscrow} from "./interfaces/IBountyEscrow.sol";
-import {NotImplemented} from "./shared/NotImplemented.sol";
 
 contract Submissions is ISubmissions {
+  bytes32 private constant DOMAIN_TYPEHASH =
+    keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
+  bytes32 private constant RECEIPT_TYPEHASH = keccak256(
+    "DeliveryReceipt(uint256 submissionId,bytes32 commitment,bytes32 conversationHash,bytes32 ciphertextHash)"
+  );
+  uint256 private constant MAX_SIGNATURE_S =
+    0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0;
+
+  struct Queue {
+    uint256 head;
+    uint256 tail;
+    bool paid;
+  }
+
   IBountyEscrow public immutable escrow;
   IArbitration public immutable arbitration;
+  address public immutable deliverySigner;
 
+  uint256 private nextSubmissionId = 1;
+  bool private entered;
+  mapping(uint256 submissionId => Submission submission) private submissions;
+  mapping(uint256 bountyId => Queue queue) private queues;
+  mapping(uint256 submissionId => uint256 nextId) private nextInQueue;
+  mapping(uint256 submissionId => uint256 bond) private submissionBonds;
+  mapping(uint256 submissionId => uint256 bond) private rejectionBonds;
+  mapping(address account => uint256 amount) public claimableBonds;
+
+  error BountyNotOpen();
+  error IncorrectBond();
+  error EmptyHash();
+  error UnknownSubmission();
+  error NotWhitehat();
+  error NotCompany();
   error NotArbitration();
+  error NotQueueHead();
+  error InvalidStatus(Status actual);
+  error DeadlinePassed();
+  error DeadlineNotPassed();
+  error InvalidPeriod();
+  error InvalidDeliverySigner();
+  error InvalidDeliveryReceipt();
+  error NoBondsToClaim();
+  error BondTransferFailed();
+  error ReentrantCall();
 
-  constructor(IBountyEscrow escrow_, IArbitration arbitration_) {
+  modifier nonReentrant() {
+    require(!entered, ReentrantCall());
+    entered = true;
+    _;
+    entered = false;
+  }
+
+  constructor(IBountyEscrow escrow_, IArbitration arbitration_, address deliverySigner_) {
+    require(deliverySigner_ != address(0), InvalidDeliverySigner());
     escrow = escrow_;
     arbitration = arbitration_;
+    deliverySigner = deliverySigner_;
   }
 
-  function commit(uint256, bytes32) external payable returns (uint256) {
-    revert NotImplemented();
+  function commit(uint256 bountyId, bytes32 commitment) external payable nonReentrant returns (uint256) {
+    IBountyEscrow.Bounty memory bounty = escrow.getBounty(bountyId);
+    Queue storage queue = queues[bountyId];
+    require(bounty.open && !queue.paid, BountyNotOpen());
+    require(bounty.company != deliverySigner, InvalidDeliverySigner());
+    require(msg.value == bounty.params.submissionBond, IncorrectBond());
+    require(commitment != bytes32(0), EmptyHash());
+
+    uint256 submissionId = nextSubmissionId++;
+    Submission storage submission = submissions[submissionId];
+    submission.bountyId = bountyId;
+    submission.whitehat = msg.sender;
+    submission.status = Status.Submitted;
+    submission.commitment = commitment;
+    submissionBonds[submissionId] = msg.value;
+
+    uint256 previousTail = queue.tail;
+    queue.tail = submissionId;
+    emit Committed(submissionId, bountyId, msg.sender, commitment);
+    if (previousTail == 0) {
+      _activate(queue, submissionId, bounty.params.revealPeriod);
+    } else {
+      nextInQueue[previousTail] = submissionId;
+    }
+
+    escrow.registerPending(bountyId);
+    return submissionId;
   }
 
-  function markRevealed(uint256, bytes32) external {
-    revert NotImplemented();
+  function markRevealed(
+    uint256 submissionId,
+    bytes32 conversationHash,
+    bytes32 ciphertextHash,
+    bytes calldata signature
+  ) external nonReentrant {
+    Submission storage submission = _activeSubmission(submissionId, Status.Submitted);
+    require(msg.sender == submission.whitehat, NotWhitehat());
+    require(block.timestamp <= submission.deadline, DeadlinePassed());
+    require(conversationHash != bytes32(0) && ciphertextHash != bytes32(0), EmptyHash());
+
+    bytes32 digest = deliveryReceiptDigest(submissionId, conversationHash, ciphertextHash);
+    require(_signedByDeliverySigner(digest, signature), InvalidDeliveryReceipt());
+
+    IBountyEscrow.Bounty memory bounty = escrow.getBounty(submission.bountyId);
+    submission.status = Status.Revealed;
+    submission.deadline = _deadlineFromNow(bounty.params.decisionPeriod);
+    submission.conversationHash = conversationHash;
+    emit Revealed(submissionId, conversationHash, ciphertextHash);
   }
 
-  function dispute(uint256, bytes32) external payable {
-    revert NotImplemented();
+  function accept(uint256 submissionId) external nonReentrant {
+    Submission storage submission = _activeSubmission(submissionId, Status.Revealed);
+    IBountyEscrow.Bounty memory bounty = escrow.getBounty(submission.bountyId);
+    require(msg.sender == bounty.company, NotCompany());
+    require(block.timestamp <= submission.deadline, DeadlinePassed());
+    emit Accepted(submissionId);
+    _pay(submissionId, submission);
   }
 
-  function accept(uint256) external {
-    revert NotImplemented();
+  function reject(
+    uint256 submissionId,
+    bytes32 reasonHash,
+    bytes32 conversationHash
+  ) external payable nonReentrant {
+    Submission storage submission = _activeSubmission(submissionId, Status.Revealed);
+    IBountyEscrow.Bounty memory bounty = escrow.getBounty(submission.bountyId);
+    require(msg.sender == bounty.company, NotCompany());
+    require(block.timestamp <= submission.deadline, DeadlinePassed());
+    require(msg.value == bounty.params.rejectionBond, IncorrectBond());
+    require(reasonHash != bytes32(0) && conversationHash != bytes32(0), EmptyHash());
+
+    rejectionBonds[submissionId] = msg.value;
+    submission.status = Status.Rejected;
+    submission.deadline = _deadlineFromNow(bounty.params.appealPeriod);
+    submission.reasonHash = reasonHash;
+    submission.conversationHash = conversationHash;
+    emit Rejected(submissionId, reasonHash, conversationHash);
   }
 
-  function reject(uint256, bytes32, bytes32) external payable {
-    revert NotImplemented();
+  function dispute(uint256 submissionId, bytes32 conversationHash) external payable nonReentrant {
+    Submission storage submission = _activeSubmission(submissionId, Status.Rejected);
+    require(msg.sender == submission.whitehat, NotWhitehat());
+    require(block.timestamp <= submission.deadline, DeadlinePassed());
+    require(conversationHash != bytes32(0), EmptyHash());
+
+    IBountyEscrow.Bounty memory bounty = escrow.getBounty(submission.bountyId);
+    require(msg.value == bounty.params.disputeBond, IncorrectBond());
+    uint256 rejectionBond = rejectionBonds[submissionId];
+    delete rejectionBonds[submissionId];
+    submission.conversationHash = conversationHash;
+    _openDispute(submissionId, submission, bounty.company, rejectionBond, msg.value, false);
   }
 
-  function finalize(uint256) external {
-    revert NotImplemented();
+  function finalize(uint256 submissionId) external nonReentrant {
+    Submission storage submission = _getSubmission(submissionId);
+    Queue storage queue = queues[submission.bountyId];
+    if (queue.paid && submission.status == Status.Submitted) {
+      // Queued Whitehats never had a chance to deliver. Each can reclaim in constant gas.
+      _close(submissionId, submission, submission.whitehat);
+      return;
+    }
+
+    Status status = submission.status;
+    require(
+      status == Status.Submitted || status == Status.Revealed || status == Status.Rejected,
+      InvalidStatus(status)
+    );
+    require(queue.head == submissionId, NotQueueHead());
+    require(block.timestamp > submission.deadline, DeadlineNotPassed());
+    IBountyEscrow.Bounty memory bounty = escrow.getBounty(submission.bountyId);
+    if (status == Status.Revealed) {
+      _openDispute(submissionId, submission, bounty.company, 0, 0, true);
+      return;
+    }
+
+    claimableBonds[bounty.company] += rejectionBonds[submissionId];
+    delete rejectionBonds[submissionId];
+    _close(submissionId, submission, bounty.company);
+    _advance(submissionId, queue, bounty.params.revealPeriod);
   }
 
-  function getSubmission(uint256) external view returns (Submission memory) {
-    revert NotImplemented();
-  }
-
-  function onRuling(uint256, bool) external {
+  function onRuling(uint256 submissionId, bool valid) external nonReentrant {
     require(msg.sender == address(arbitration), NotArbitration());
-    revert NotImplemented();
+    Submission storage submission = _activeSubmission(submissionId, Status.Disputed);
+    if (valid) {
+      _pay(submissionId, submission);
+    } else {
+      uint256 bountyId = submission.bountyId;
+      IBountyEscrow.Bounty memory bounty = escrow.getBounty(bountyId);
+      _close(submissionId, submission, bounty.company);
+      _advance(submissionId, queues[bountyId], bounty.params.revealPeriod);
+    }
+  }
+
+  function claimBonds() external nonReentrant {
+    uint256 amount = claimableBonds[msg.sender];
+    require(amount != 0, NoBondsToClaim());
+    delete claimableBonds[msg.sender];
+    (bool sent, ) = payable(msg.sender).call{value: amount}("");
+    require(sent, BondTransferFailed());
+  }
+
+  function getSubmission(uint256 submissionId) external view returns (Submission memory) {
+    return _getSubmission(submissionId);
+  }
+
+  function queueHead(uint256 bountyId) external view returns (uint256) {
+    return queues[bountyId].head;
+  }
+
+  function deliveryReceiptDigest(
+    uint256 submissionId,
+    bytes32 conversationHash,
+    bytes32 ciphertextHash
+  ) public view returns (bytes32) {
+    bytes32 domain = keccak256(
+      abi.encode(DOMAIN_TYPEHASH, keccak256("ProofBounty"), keccak256("1"), block.chainid, address(this))
+    );
+    bytes32 receipt = keccak256(
+      abi.encode(
+        RECEIPT_TYPEHASH, submissionId, _getSubmission(submissionId).commitment, conversationHash, ciphertextHash
+      )
+    );
+    return keccak256(abi.encodePacked(hex"1901", domain, receipt));
+  }
+
+  function _signedByDeliverySigner(bytes32 digest, bytes calldata signature) private view returns (bool) {
+    if (signature.length != 65) return false;
+    bytes32 r;
+    bytes32 s;
+    uint8 v;
+    assembly ("memory-safe") {
+      r := calldataload(signature.offset)
+      s := calldataload(add(signature.offset, 32))
+      v := byte(0, calldataload(add(signature.offset, 64)))
+    }
+    return uint256(s) <= MAX_SIGNATURE_S && ecrecover(digest, v, r, s) == deliverySigner;
+  }
+
+  function _openDispute(
+    uint256 submissionId,
+    Submission storage submission,
+    address company,
+    uint256 rejectionBond,
+    uint256 disputeBond,
+    bool companyTimedOut
+  ) private {
+    submission.status = Status.Disputed;
+    submission.deadline = 0;
+    uint256 disputeId = arbitration.openDispute{value: rejectionBond + disputeBond}(
+      submissionId, company, submission.whitehat, rejectionBond, disputeBond
+    );
+    emit Disputed(submissionId, disputeId, submission.conversationHash);
+    if (companyTimedOut) emit CompanyTimedOut(submissionId, disputeId);
+  }
+
+  function _close(uint256 submissionId, Submission storage submission, address bondRecipient) private {
+    submission.status = Status.Closed;
+    submission.deadline = 0;
+    _creditSubmissionBond(submissionId, bondRecipient);
+    escrow.clearPending(submission.bountyId);
+    emit Finalized(submissionId, Status.Closed);
+  }
+
+  function _pay(uint256 submissionId, Submission storage submission) private {
+    Queue storage queue = queues[submission.bountyId];
+    queue.paid = true;
+    queue.head = 0;
+    queue.tail = 0;
+    submission.status = Status.Paid;
+    submission.deadline = 0;
+    _creditSubmissionBond(submissionId, submission.whitehat);
+
+    escrow.clearPending(submission.bountyId);
+    escrow.payout(submission.bountyId, submission.whitehat);
+    emit Finalized(submissionId, Status.Paid);
+  }
+
+  function _creditSubmissionBond(uint256 submissionId, address recipient) private {
+    claimableBonds[recipient] += submissionBonds[submissionId];
+    delete submissionBonds[submissionId];
+  }
+
+  function _advance(uint256 submissionId, Queue storage queue, uint64 revealPeriod) private {
+    uint256 next = nextInQueue[submissionId];
+    delete nextInQueue[submissionId];
+    if (next == 0) queue.tail = 0;
+    _activate(queue, next, revealPeriod);
+  }
+
+  function _activate(Queue storage queue, uint256 submissionId, uint64 revealPeriod) private {
+    queue.head = submissionId;
+    if (submissionId == 0) return;
+    uint64 deadline = _deadlineFromNow(revealPeriod);
+    submissions[submissionId].deadline = deadline;
+    emit RevealWindowOpened(submissionId, deadline);
+  }
+
+  function _activeSubmission(uint256 id, Status expected) private view returns (Submission storage submission) {
+    submission = _getSubmission(id);
+    require(submission.status == expected, InvalidStatus(submission.status));
+    require(queues[submission.bountyId].head == id, NotQueueHead());
+  }
+
+  function _getSubmission(uint256 id) private view returns (Submission storage submission) {
+    submission = submissions[id];
+    require(submission.status != Status.None, UnknownSubmission());
+  }
+
+  function _deadlineFromNow(uint64 period) private view returns (uint64) {
+    require(period != 0 && block.timestamp <= type(uint64).max - period, InvalidPeriod());
+    return uint64(block.timestamp + period);
   }
 }
