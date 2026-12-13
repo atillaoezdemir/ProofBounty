@@ -1,10 +1,12 @@
 # Submission lifecycle proposal for issues #4–#6
 
-Draft for team review against GitLab main at `6196cccc`. This draft proposes changes to
-D-13, D-14, D-15, D-22, D-23 and D-34. Update the decision log, architecture and open
-questions together once the team has agreed on the policy and cross-contract interfaces.
+This draft reflects the original implementation in !4. **D-13** now replaces
+the review and payout order in the table below. Rejection immediately opens the next reveal
+window. Earlier appeals continue independently, and only the earliest valid report can receive
+the reward once priority is settled. See [architecture, Section 4.5](architecture.md#45-report-review-and-reward-priority)
+and issue #6 for the updated requirements.
 
-## State transitions
+## Original state transitions in !4
 
 | Trigger | Who can call | Result |
 | --- | --- | --- |

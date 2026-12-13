@@ -88,14 +88,14 @@ Gaps noticed while writing the docs. They are listed here so nobody fills them i
 - **Who decides that a submission bond is lost?** If the company's rejection alone forfeits it,
   the whitehat's only remedy is a dispute; confirm this is intended.
 
-## Raised while writing the interfaces (not yet discussed by the team)
+## Submission interfaces
 
-- **Silence (D-14).** Who is paid when the company stays silent on several reports? How is an invalid
-  report kept from collecting the reward this way?
+- **Silence (D-14).** D-14 specifies automatic payout, while Submissions currently opens a
+  dispute on timeout. Reconcile the decision log with the agreed timeout policy. D-13
+  determines priority whenever earlier reports are still eligible.
 - **Reveal deadline.** A whitehat who commits and never delivers would block the withdrawal. The
   interface has a `revealPeriod` for this; confirm it and decide what happens to the bond.
 - **Other pending submissions.** What happens to them, and to their bonds, once the bounty has paid?
-- **Order of payouts.** Can a later report be paid while an earlier one is still open or in dispute?
 
 ## Raised while setting up the dApp (not yet discussed by the team)
 
