@@ -137,10 +137,9 @@ mechanism is open.
 ### 4.9 Simulated KYC
 
 *KYC* ("know your customer") is identity verification, typically including a sanctions check. Every
-whitehat needs it to submit a report. In this project KYC is **simulated**: a mock verifier contract issues
-on-chain *attestations* (signed statements such as "verified, not sanctioned") to whitehat
-addresses. There is no real KYC provider and no external connection. The bounty contract only
-checks whether an attestation exists.
+whitehat goes through it. In a real deployment, external services would do this. In this project
+the dApp only shows placeholder buttons and information for it; the platform contracts store and
+check nothing about KYC.
 
 ## 5. Metadata protection (open)
 
@@ -175,7 +174,6 @@ Known gaps in these ideas are listed in [open-questions.md](open-questions.md).
 - Rejection reasons (as hash)
 - Payments
 - Arbitration data: stakes, vote commitments, rulings
-- KYC attestations (simulated)
 - Public encryption keys
 - Reputation counters
 
@@ -199,13 +197,16 @@ Known gaps in these ideas are listed in [open-questions.md](open-questions.md).
 - The latest conversation hash is anchored on-chain as an extra field in state-transition
   transactions that happen anyway (reveal, reject, dispute) — at almost no extra cost.
 
-The concrete delivery channel for the demo is open.
+- For the demo, a small relay server stores and returns the encrypted, signed messages of each
+  conversation. It cannot read them, and clients detect any change it makes.
+- Each user derives an X25519 encryption key pair from a wallet signature of a fixed message and
+  publishes the public key in the key registry. Messages are encrypted with X25519 and
+  XChaCha20-Poly1305 and signed as EIP-712 typed data.
 
 ## 7. Submission lifecycle
 
 1. The company posts a bounty and locks the reward.
-2. The whitehat commits the report hash, pays the submission bond, and must hold a KYC
-   attestation.
+2. The whitehat commits the report hash and pays the submission bond.
 3. The whitehat delivers the encrypted report off-chain and marks it as revealed on-chain.
 4. **Decision period** (e.g. 14 days):
    - **accept** → payout (exact timing is open);

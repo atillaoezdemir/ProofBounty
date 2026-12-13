@@ -85,7 +85,6 @@ export function parseBountyForm(values: BountyFormValues): {
       decisionPeriod: parsePeriod("Decision period", values.decisionPeriod),
       appealPeriod: parsePeriod("Appeal period", values.appealPeriod),
       noticePeriod: parsePeriod("Notice period", values.noticePeriod),
-      requiresKyc: true,
     },
   };
 }

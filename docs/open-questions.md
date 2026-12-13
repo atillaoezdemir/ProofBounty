@@ -68,8 +68,6 @@ raw reveal counts and tests. It deliberately does not choose these ruling polici
 
 ## Off-chain and frontend
 
-- Off-chain delivery channel for the demo (e.g. IPFS with encryption, a simple server, or a
-  wallet-based messaging service).
 - Frontend scope for the demo.
 
 ## Reproduction environment and target versions
@@ -113,7 +111,20 @@ Gaps noticed while writing the docs. They are listed here so nobody fills them i
   target version identifiers live so that whitehats can read them?
 - **Encoding of the bounty hashes.** How are scope, target versions and known issues turned into
   hashes? The mock form uses keccak256 of the UTF-8 text.
-- **`requiresKyc` in `BountyParams`.** KYC is mandatory (D-17), so the field is redundant. Remove it
-  from `IBountyEscrow` with the contract owners (D-32)? The dApp sends `true` until then.
 - **Known-issues secrecy.** The hash of a short known-issues list can be guessed by trial hashing.
   Does it need a salt?
+
+## Raised while building the messaging prototype (not yet discussed by the team)
+
+- **Withheld messages.** The relay can hold back messages. Messages after the last anchored
+  conversation hash can be dropped without anyone noticing. Who runs the relay in the demo?
+- **Blocked threads.** The relay checks no signatures, so anyone can append a message to a thread
+  and block it for the participants. Should the relay verify signatures and participants?
+- **Key derivation.** The derived key depends on deterministic wallet signatures, and a site that
+  gets a user to sign the same message learns the key. Is this acceptable for the demo?
+
+## Integration policy discrepancies (2026-12-13)
+
+- Current Submissions implements a head-of-queue workflow, while D-13 specifies parallel report handling. The implementation and `submissions-proposal.md` are preserved pending team agreement; Arbitration integration does not approve a change to D-13.
+- Current Submissions opens a zero-party-bond dispute on Company silence, while D-14 specifies automatic payout. Agree on the policy and jury funding before public deployment; this integration preserves both the existing decision and the other owner's implementation.
+- The local voting foundation entry was renumbered from S-08 to S-10 during integration: upstream S-08 (frontend tests) and S-09 (Ignition deployment) retain their IDs and content.
