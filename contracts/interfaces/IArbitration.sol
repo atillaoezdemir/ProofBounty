@@ -78,21 +78,24 @@ interface IArbitration {
   /// @notice Whether the dispute currently holds a lock on this juror's stake.
   function isJurorStakeLocked(uint256 disputeId, address juror) external view returns (bool);
 
-  /// @notice Commits one immutable, nonzero vote before the commit deadline. Selected jurors only.
-  /// Hash: keccak256(abi.encode(chainId, arbitrationAddress, disputeId, juror, valid, salt)).
-  function commitVote(uint256 disputeId, bytes32 commitment) external;
+  /// @notice Voting methods take the unique roundId, NOT the parent disputeId.
+  /// Obtain it from Arbitration.getDispute(disputeId).roundId. Active members and the
+  /// preselected standby commit before any reveal; only active seats may reveal.
+  /// Hash: keccak256(abi.encode(chainId, arbitrationAddress, roundId, juror, valid, salt)).
+  function commitVote(uint256 roundId, bytes32 commitment) external;
 
-  /// @notice Reveals after the commit deadline and before the reveal deadline.
-  function revealVote(uint256 disputeId, bool valid, bytes32 salt) external;
+  /// @notice Reveals an immutable ballot in the round's reveal phase.
+  /// Original seats retain their original deadline; only a promoted standby gets the extension.
+  function revealVote(uint256 roundId, bool valid, bytes32 salt) external;
 
-  /// @notice Deadlines and raw reveal counts, not a ruling. Reverts for an unstarted round.
-  function getVoting(uint256 disputeId) external view returns (Voting memory);
+  /// @notice Deadlines and raw active reveal counts, not a final ruling.
+  function getVoting(uint256 roundId) external view returns (Voting memory);
 
-  /// @notice Commitment and reveal record. Reverts for an unstarted round.
-  function getVote(uint256 disputeId, address juror) external view returns (Vote memory);
+  function getVote(uint256 roundId, address juror) external view returns (Vote memory);
 
   /// @notice Opens a dispute. Only the submissions contract. msg.value must equal
-  /// rejectionBond + disputeBond; arbitration returns the winner's bond and pays the jurors.
+  /// rejectionBond + disputeBond (both may be zero on the existing Company-timeout path).
+  /// Jury fees are funded separately; economic credits are allocated only at finality.
   function openDispute(
     uint256 submissionId,
     address company,

@@ -51,20 +51,33 @@ Known gaps:
 - Concrete durations: decision period, appeal period, withdrawal notice period, maximum fix window.
 - Bond amounts: submission bond, rejection bond, dispute bond.
 
-## Arbitration
+## Arbitration deployment policy and remaining work
 
-- Whether juror eligibility requires a minimum stake threshold beyond a nonzero stake.
-- Juror selection randomness method (and documenting its limitations).
-- Panel size.
-- Whether an appeal round is included.
-- Voting commit and reveal durations, and when voting starts relative to evidence delivery.
-- Missing reveals: how do abstentions affect the quorum and majority required for a ruling?
-- Ties among revealed votes, including no reveals: retry, a new panel, a default result, or another
-  mechanism? An odd selected panel does not prevent ties if some jurors fail to reveal.
+Implemented design and accepted limitations: [arbitration-mvp.md](arbitration-mvp.md).
 
-The partial #9 implementation provides commit/reveal, deadlines supplied through an internal hook,
-raw reveal counts and tests. It deliberately does not choose these ruling policies or call
-`onRuling`; #9 cannot be completed until the team agrees and #8 supplies real panels.
+- Choose minimumStake, per-case collateral and economic penalty exposure before public use.
+- Choose jurorFee, standbyFee, appealBond and who sponsors initial arbitration, especially the
+  zero-party-bond Company-timeout path. Participation-completion fees currently have no live defaults.
+- Choose losingCompensationBps and penaltyRemainderRecipient. Choose administrative no-ruling
+  compensation separately (abortedCompensationBps); do not silently treat an abort as a loss.
+- Choose forfeitedBondRecipient, and confirm the D-34 integration with Submissions' submission bond.
+- Choose selection/evidence/commit/reveal/appeal durations, faultThreshold and suspensionPeriod.
+  The additional standby reveal extension is already 24 hours; one promotion per level is the MVP bound.
+- Review the additive onArbitrationAborted callback and completed Escrow implementation with owners
+  before merge. Agree on any recovery for permanent misdeployment/immutable callback bugs; current
+  delivery retries handle temporary failure and preserve exactly-once economic accounting.
+- Pick the public testnet and verify/fund the VRF v2.5 coordinator/subscription, confirmations and
+  callback gas there. Adapter stub tests are not live service/proof-verifier validation.
+- Agree on a vetted demo cohort, off-chain conflicts and competence checks. Open registration is not
+  Sybil-resistant; no address-based mechanism proves real-world independence.
+- Complete juror-facing evidence delivery, key-history retention and an Arbitration/appeal UI. Current
+  manifest acknowledgments do not prove decryption/availability, and a withheld acknowledgment causes
+  bounded fallback without a commit/reveal penalty. D-02 enforcement for unreachable/wrong environments
+  remains a juror/evidence protocol question, not an implemented external reachability oracle.
+- Document operator/keeper responsibility for advancing phases. Linear candidate scanning is an MVP
+  tradeoff for a small pool; larger or adversarial registration requires further bounded processing.
+- Retain the accepted collusion and previous-winner sabotage limitations; do not market the MVP as
+  anonymous or economically attack-proof merely because selection is random.
 
 ## Off-chain and frontend
 

@@ -191,26 +191,56 @@ contract BountyEscrowTest is Test {
     assertEq(escrow.getBounty(1).company, address(0));
   }
 
-  function test_UnimplementedFunctionsStillRevert() public {
+  function test_PendingPayoutAndPullClaim() public {
+    IBountyEscrow.BountyParams memory params = _defaultParams(2 ether);
+    vm.prank(COMPANY);
+    uint256 id = escrow.createBounty{value: 2 ether}(params);
     escrow.linkSubmissions(address(this));
+    escrow.registerPending(id);
+    escrow.registerPending(id);
+    assertEq(escrow.pendingCount(id), 2);
+    vm.prank(COMPANY);
+    vm.expectRevert(BountyEscrow.PendingSubmissions.selector);
+    escrow.requestWithdrawal(id);
+    escrow.clearPending(id);
+    escrow.payout(id, OTHER_COMPANY);
+    assertEq(escrow.claimableRewards(OTHER_COMPANY), 2 ether);
+    assertFalse(escrow.getBounty(id).open);
+    // Later queued submissions can still close after payout.
+    escrow.clearPending(id);
+    assertEq(escrow.pendingCount(id), 0);
+    vm.expectRevert(BountyEscrow.BountyNotOpen.selector);
+    escrow.payout(id, OTHER_COMPANY);
+    vm.prank(OTHER_COMPANY);
+    escrow.claimReward();
+    assertEq(escrow.claimableRewards(OTHER_COMPANY), 0);
+    vm.prank(OTHER_COMPANY);
+    vm.expectRevert(BountyEscrow.NoRewardToClaim.selector);
+    escrow.claimReward();
+  }
 
-    vm.expectRevert(NotImplemented.selector);
-    escrow.requestWithdrawal(1);
-
-    vm.expectRevert(NotImplemented.selector);
-    escrow.withdraw(1);
-
-    vm.expectRevert(NotImplemented.selector);
-    escrow.pendingCount(1);
-
-    vm.expectRevert(NotImplemented.selector);
-    escrow.registerPending(1);
-
-    vm.expectRevert(NotImplemented.selector);
-    escrow.clearPending(1);
-
-    vm.expectRevert(NotImplemented.selector);
-    escrow.payout(1, COMPANY);
+  function test_WithdrawalRequiresNoticeAndNewSubmissionResetsIt() public {
+    IBountyEscrow.BountyParams memory params = _defaultParams(2 ether);
+    vm.prank(COMPANY);
+    uint256 id = escrow.createBounty{value: 2 ether}(params);
+    escrow.linkSubmissions(address(this));
+    vm.prank(COMPANY);
+    escrow.requestWithdrawal(id);
+    vm.prank(COMPANY);
+    vm.expectRevert(BountyEscrow.NoticeNotExpired.selector);
+    escrow.withdraw(id);
+    escrow.registerPending(id);
+    escrow.clearPending(id);
+    vm.warp(block.timestamp + params.noticePeriod);
+    vm.prank(COMPANY);
+    vm.expectRevert(BountyEscrow.NoticeNotExpired.selector);
+    escrow.withdraw(id);
+    vm.prank(COMPANY);
+    escrow.requestWithdrawal(id);
+    vm.warp(block.timestamp + params.noticePeriod);
+    vm.prank(COMPANY);
+    escrow.withdraw(id);
+    assertEq(escrow.claimableRewards(COMPANY), 2 ether);
   }
 
   function testFuzz_CreateBountyLocksRewardAndStoresParams(

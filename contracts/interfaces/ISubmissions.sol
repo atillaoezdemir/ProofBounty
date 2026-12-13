@@ -84,6 +84,7 @@ interface ISubmissions {
 
   // Arbitration
 
-  /// @notice Applies a ruling. Only the arbitration contract.
+  /// @notice Applies a FINAL substantive ruling. Only the arbitration contract.
+  /// Administrative no-ruling closure uses the separate IArbitrationAbortReceiver extension.
   function onRuling(uint256 submissionId, bool valid) external;
 }

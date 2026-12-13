@@ -240,79 +240,56 @@ part is making it trustworthy.
 
 ## 8. Arbitration
 
-The arbitration system is **built and tested as part of this project**. It is not a mock and not an
-external service. The design below is the initial design, inspired by Kleros and the UMA Optimistic
-Oracle.
+The implemented Arbitration MVP uses the platform's own registered, ETH-staked jurors. It retains
+commit-reveal (D-28) and yes/no substantive rulings (D-33), but supersedes stake-weighted selection
+and minority slashing. The complete implementation, policy inputs, API, limitations and local demo
+are described in [arbitration-mvp.md](arbitration-mvp.md).
 
-- **Juror pool:** jurors register and stake tokens to be eligible. (*Staking*: locking tokens that
-  can be partly taken away as a penalty.)
-- **Juror selection:** a small, odd-numbered panel is drawn per dispute, weighted by stake.
-  On-chain randomness is manipulable (e.g. block-based values can be influenced by block
-  producers). A method must be chosen and its limitations documented (open).
-- **Evidence:** the whitehat reveals the report and PoC to the selected jurors, encrypted to their
-  keys. The on-chain hash proves that it is the same report the company received. Both parties can
-  submit evidence and their signed message chain.
-- **Verification:** jurors run the PoC in the reproduction environment that the company must
-  provide for the committed version (Section 4.3). If the company does not provide it, the company
-  loses the dispute. The burden lies with the company because it is the only party that controls
-  the system.
-- **Voting:** commit-reveal. Jurors first submit a hash of their vote and reveal it later, so they
-  cannot copy each other.
-- **Incentives:** jurors who vote with the majority are rewarded from the losing party's bond and
-  the arbitration fee. Minority voters and jurors who fail to reveal lose part of their stake. This
-  relies on a *Schelling point*: when people cannot coordinate, they tend to pick the answer they
-  expect everyone else to pick — and for an objectively checkable question, that is the truth. So
-  voting honestly is the most profitable strategy.
-- **Appeal:** optionally one appeal round with a larger panel and a higher fee (to be decided
-  during design — open).
-- **Confidentiality:** to limit exposure of vulnerability details, disputes may be heard after the
-  fix window.
-- **Testing:** the arbitration contracts are covered with unit tests, *fuzz tests* (tests run with
-  many random inputs), and scenario tests: honest majority, colluding minority, non-revealing
-  jurors, company never responding, etc.
+- **Pool and selection:** target 30 initial jurors, expandable; only enough eligible jurors for the
+  current panel are required. Uniform selection without replacement uses provider-verified entropy.
+  Stake controls collateral eligibility, never selection weight. Parties and all previously selected
+  jurors/standbys in this dispute are excluded. Candidates and collateral are frozen before entropy.
+- **Levels:** 3, 5 and 7 active seats. Levels 1 and 2 have an appeal window; Level 3 is final.
+  Intermediate rulings and all earlier rounds remain readable. Only the adversely affected party
+  may appeal, posting the configured next-level funding.
+- **Evidence:** the Whitehat anchors a delivery-manifest hash; active jurors and the standby acknowledge
+  the exact manifest before voting. Reports/PoCs stay encrypted off-chain to snapshotted keys (D-26).
+  Jurors privately verify commitment identity and apply D-02/D-27 to the reproduction environment.
+  Acknowledgments do not cryptographically prove delivery, decryption or environment availability.
+- **Voting:** every active seat must complete one immutable commit and valid reveal. Each juror has
+  one vote. A majority exists only when every active seat is filled with a valid vote.
+- **Replacement:** at most one preselected standby per level, committing before any active reveal.
+  Only a faulty active seat is replaced. Valid existing participation stays intact. The standby gets
+  an additional 24-hour reveal window; original jurors keep their original deadline. There is no
+  whole-panel retry or recruitment after public reveals. Maximum selected cohort is 4+6+8=18.
+- **Stake and penalties:** the S-07 registration and whole-balance withdrawal locks remain. Each case
+  separately reserves its participation collateral; top-ups do not enlarge an old penalty. Missing
+  commits/required reveals cause one behavior-based fault and move that allocation to penalty escrow.
+  Minority votes and reversal on appeal never cause juror slashing or reputation faults.
+- **Compensation and fees:** per-level applicants and penalties are distinct. At finality, a winning
+  applicant receives the full relevant penalty; a loser receives a configured fraction. The fraction,
+  abort allocation, recipients and fee amounts remain open deployment-policy choices, not defaults.
+  Fees depend on completed participation, not vote direction. All fee, bond, stake, penalty and bounty
+  reward ledgers remain separate. Policy is configured once before opening disputes.
+- **Fallback:** an unsuccessful Level 1 with no ruling closes as AbortedNoRuling. Failed Levels 2/3
+  finalize the previous valid ruling. Funding, selection and evidence have finite timeout paths.
+  A bounded replacement cannot restart indefinitely. Prior-winner sabotage and juror/party collusion
+  are accepted and documented MVP limitations.
+- **Finality:** no reward payout during appeal windows or active appeals. Final economic accounting is
+  idempotent and uses pull credits. Callback delivery is separately retryable. Administrative abort
+  uses an additive Submissions callback, never onRuling(false). BountyEscrow records final claimable
+  reward entitlements so rejecting ETH cannot obstruct ruling delivery.
+- **Reputation:** objective missed duties increment faultCount; a configured threshold temporarily
+  suspends new eligibility. Fault history does not weight selection and does not change current duties.
 
-### Juror staking implementation
+The local demo uses an explicitly insecure mock provider. The VRF v2.5 adapter fixes and authenticates
+its coordinator and stores entropy before a separate delivery transaction. A public testnet, live
+subscription and provider validation remain outstanding.
 
-Jurors call `registerJuror()` once, then `stake()` with a nonzero amount of testnet ETH (D-35).
-`unstake(amount)` returns some or all of their stake when they have no active panel locks.
-Registration persists after a full withdrawal, so jurors can stake again without a second pool
-entry. `getJuror`, `getJurorCount`, and `getJurorAt` expose the records and indexed registration
-pool. A zero-stake record is not eligible for a panel; a minimum stake threshold, if any, is open.
-
-The staking foundation for #7 provides internal `_lockJurorStake(disputeId, juror)` and
-`_unlockJurorStake(disputeId, juror)` hooks. A lock blocks withdrawal of the juror's entire stake,
-including later top-ups. Each dispute has its own lock; every active panel must release its lock
-before withdrawal is possible. Duplicate locks and releases of nonexistent locks revert. The
-hooks have no external entry point in the production contract. A test harness exercises them
-without introducing a privileged panel manager.
-
-Panel selection (#8) will call the lock hook when assigning a juror. Settlement must apply any
-rewards and penalties before calling the unlock hook. `openDispute` remains a skeleton until #8;
-this staking change does not select panels, settle disputes, or implement incentives.
-
-### Voting foundation (#9, partial)
-
-`commitVote(disputeId, commitment)` and `revealVote(disputeId, valid, salt)` implement the
-commit-reveal part of D-28. This can be developed before panel selection (#8): the internal
-`_startVoting` hook accepts the selected panel, submission ID and absolute commit/reveal deadlines.
-It requires a nonempty odd panel of distinct registered jurors with nonzero stakes and locks
-their stakes using the existing hook. #8 should call `_startVoting` once with its selected panel;
-it must not also lock the same panel separately. The production contract has no external voting
-initialization entry point; a test harness supplies panels and deadlines for now.
-
-Only panel members can vote. Each juror commits once before `commitDeadline` and reveals once
-at or after `commitDeadline`, strictly before `revealDeadline`. Commitments use
-`keccak256(abi.encode(chainId, arbitrationAddress, disputeId, juror, valid, salt))` in
-`Commitments.vote`. The chain, contract, dispute and juror bind the vote to its context and prevent
-copied commitments from being revealed in another context. Use a fresh secret random salt per vote.
-An invalid reveal reverts without consuming the juror's chance to reveal correctly.
-
-`getVoting` exposes the deadlines and the counts of revealed valid/invalid votes; `getVote` exposes
-the commitment and reveal record. Each revealed ballot adds one to its corresponding counter.
-These are raw counts, not a quorum check or a ruling. Stakes remain locked after the reveal period.
-No `onRuling` callback, `Ruled` event, bond distribution, juror rewards, penalties or settlement
-unlocks are implemented by this foundation. Missing-reveal treatment, quorum/majority requirements,
-ties (including no reveals), and concrete voting durations await team agreement; #9 stays open.
+**Integration discrepancy:** Sections 4.5/4.6 and D-13/D-14 still describe the existing team decisions.
+Current upstream Submissions instead implements a queue and escalates Company silence to arbitration.
+This branch preserves that implementation and records the discrepancy in open-questions.md; it does
+not silently replace those team decisions.
 
 ## 9. Future work
 

@@ -1,163 +1,357 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity ^0.8.34;
 
-import {IArbitration} from "./interfaces/IArbitration.sol";
-import {Linked} from "./shared/Linked.sol";
-import {Commitments} from "./shared/Commitments.sol";
-import {NotImplemented} from "./shared/NotImplemented.sol";
+import {ArbitrationAccounting} from "./ArbitrationAccounting.sol";
+import {ArbitrationTypes as T} from "./shared/ArbitrationTypes.sol";
+import {ISubmissions} from "./interfaces/ISubmissions.sol";
+import {IArbitrationAbortReceiver} from "./interfaces/IArbitrationAbortReceiver.sol";
 
-contract Arbitration is IArbitration, Linked {
-  mapping(address => Juror) private jurors;
-  address[] private jurorPool;
-  mapping(uint256 => mapping(address => bool)) private jurorStakeLocks;
-  mapping(uint256 => Voting) private voting;
-  mapping(uint256 => mapping(address => bool)) private votingPanel;
-  mapping(uint256 => mapping(address => Vote)) private votes;
+/// @notice Three levels, one precommitted standby per level, bounded administrative fallback.
+contract Arbitration is ArbitrationAccounting {
+  uint64 public constant REPLACEMENT_EXTENSION = 24 hours;
+  uint256 private nextDisputeId = 1;
+  uint256 private nextRoundId = 1;
+  mapping(uint256 => T.Dispute) private disputes;
+  mapping(uint256 => T.Round) private rounds;
+  mapping(uint256 => uint256) public disputeForSubmission;
+  mapping(uint256 => mapping(uint8 => uint256)) public roundAtLevel;
+  mapping(uint256 => uint256) private requestRound;
+  mapping(uint256 => mapping(address => bool)) public evidenceAcknowledged;
+  mapping(uint256 => mapping(address => bytes32)) public encryptionKeyHash;
+  mapping(uint256 => mapping(address => bool)) public activeSeat;
 
-  /// @dev #8 must call this with its selected panel and configured deadlines.
-  /// No external caller can create a voting round in the production contract.
-  function _startVoting(
-    uint256 disputeId,
-    uint256 submissionId,
-    address[] memory panel,
-    uint64 commitDeadline,
-    uint64 revealDeadline
-  ) internal {
-    require(voting[disputeId].commitDeadline == 0, VotingAlreadyStarted());
-    require(
-      commitDeadline > block.timestamp && revealDeadline > commitDeadline,
-      InvalidVotingDeadlines()
-    );
-    require(panel.length != 0 && panel.length % 2 == 1, InvalidPanel());
-    voting[disputeId] = Voting(submissionId, commitDeadline, revealDeadline, 0, 0);
-    for (uint256 i = 0; i < panel.length; i++) {
-      _lockJurorStake(disputeId, panel[i]);
-      votingPanel[disputeId][panel[i]] = true;
-    }
-    emit VotingStarted(disputeId, commitDeadline, revealDeadline);
+  event PanelRequested(uint256 indexed disputeId, uint256 indexed roundId, uint256 requestId, bytes32 candidatesHash);
+  event PanelSelected(uint256 indexed disputeId, uint256 indexed roundId, address[] seats, address standby);
+  event EvidenceAnchored(uint256 indexed roundId, bytes32 evidenceHash);
+  event JurorReplaced(uint256 indexed roundId, address indexed removed, address indexed replacement, uint64 revealDeadline);
+  event ProvisionalRuling(uint256 indexed disputeId, uint256 indexed roundId, bool valid, uint64 appealDeadline);
+  event DisputeFinalized(uint256 indexed disputeId, bool hasRuling, bool valid);
+  event RulingDelivery(uint256 indexed disputeId, bool delivered);
+  event RoundFailed(uint256 indexed roundId, T.Phase failedPhase);
+
+  function getDispute(uint256 disputeId) external view returns (T.Dispute memory) {
+    return _dispute(disputeId);
   }
 
-  function commitVote(uint256 disputeId, bytes32 commitment) external {
-    Voting storage round = _getVoting(disputeId);
-    require(votingPanel[disputeId][msg.sender], JurorNotOnPanel());
-    require(block.timestamp < round.commitDeadline, CommitPeriodEnded());
-    require(commitment != bytes32(0), EmptyVoteCommitment());
-    Vote storage vote = votes[disputeId][msg.sender];
-    require(vote.commitment == bytes32(0), VoteAlreadyCommitted());
-    vote.commitment = commitment;
-    emit VoteCommitted(disputeId, msg.sender, commitment);
+  function getRound(uint256 roundId) external view returns (T.Round memory) {
+    require(rounds[roundId].phase != T.Phase.None, WrongPhase());
+    return rounds[roundId];
   }
 
-  function revealVote(uint256 disputeId, bool valid, bytes32 salt) external {
-    Voting storage round = _getVoting(disputeId);
-    require(votingPanel[disputeId][msg.sender], JurorNotOnPanel());
-    require(
-      block.timestamp >= round.commitDeadline && block.timestamp < round.revealDeadline,
-      NotRevealPeriod()
-    );
-    Vote storage vote = votes[disputeId][msg.sender];
-    require(vote.commitment != bytes32(0), VoteNotCommitted());
-    require(!vote.revealed, VoteAlreadyRevealed());
-    require(
-      vote.commitment == Commitments.vote(
-        block.chainid, address(this), disputeId, msg.sender, valid, salt
-      ),
-      VoteCommitmentMismatch()
-    );
-    vote.revealed = true;
-    vote.valid = valid;
-    if (valid) round.validVotes += 1;
-    else round.invalidVotes += 1;
-    emit VoteRevealed(disputeId, msg.sender, valid);
-  }
-
-  function getVoting(uint256 disputeId) external view returns (Voting memory) {
-    return _getVoting(disputeId);
-  }
-
-  function getVote(uint256 disputeId, address juror) external view returns (Vote memory) {
-    _getVoting(disputeId);
-    return votes[disputeId][juror];
-  }
-
-  function _getVoting(uint256 disputeId) internal view returns (Voting storage round) {
-    round = voting[disputeId];
-    require(round.commitDeadline != 0, VotingNotStarted());
-  }
-
-  function registerJuror() external {
-    require(!jurors[msg.sender].registered, JurorAlreadyRegistered());
-    jurors[msg.sender].registered = true;
-    jurorPool.push(msg.sender);
-    emit JurorRegistered(msg.sender);
-  }
-
-  function stake() external payable {
-    Juror storage juror = jurors[msg.sender];
-    require(juror.registered, JurorNotRegistered());
-    require(msg.value != 0, InvalidStakeAmount());
-    juror.stake += msg.value;
-    emit JurorStaked(msg.sender, msg.value);
-  }
-
-  function unstake(uint256 amount) external {
-    Juror storage juror = jurors[msg.sender];
-    require(juror.registered, JurorNotRegistered());
-    require(amount != 0, InvalidStakeAmount());
-    require(juror.activePanels == 0, StakeLocked());
-    require(amount <= juror.stake, InsufficientStake());
-
-    // Update before calling the recipient, so callbacks cannot withdraw the same stake twice.
-    juror.stake -= amount;
-    (bool sent, ) = payable(msg.sender).call{value: amount}("");
-    require(sent, StakeTransferFailed());
-    emit JurorUnstaked(msg.sender, amount);
-  }
-
-  function getJuror(address juror) external view returns (Juror memory) {
-    return jurors[juror];
-  }
-
-  function getJurorCount() external view returns (uint256) {
-    return jurorPool.length;
-  }
-
-  function getJurorAt(uint256 index) external view returns (address) {
-    return jurorPool[index];
-  }
-
-  function isJurorStakeLocked(uint256 disputeId, address juror) external view returns (bool) {
-    return jurorStakeLocks[disputeId][juror];
-  }
-
-  /// @dev Called by panel selection in this contract. No external caller may create a lock.
-  /// The full stake, including later deposits, stays locked until every panel releases it.
-  function _lockJurorStake(uint256 disputeId, address jurorAddress) internal {
-    Juror storage juror = jurors[jurorAddress];
-    require(juror.registered, JurorNotRegistered());
-    require(juror.stake != 0, InvalidStakeAmount());
-    require(!jurorStakeLocks[disputeId][jurorAddress], JurorAlreadyOnPanel());
-    jurorStakeLocks[disputeId][jurorAddress] = true;
-    juror.activePanels += 1;
-    emit JurorStakeLocked(disputeId, jurorAddress);
-  }
-
-  /// @dev Called by dispute settlement after rewards and penalties have been applied.
-  /// Each dispute releases only its own lock; other panels keep the stake locked.
-  function _unlockJurorStake(uint256 disputeId, address jurorAddress) internal {
-    require(jurorStakeLocks[disputeId][jurorAddress], JurorNotOnPanel());
-    delete jurorStakeLocks[disputeId][jurorAddress];
-    jurors[jurorAddress].activePanels -= 1;
-    emit JurorStakeUnlocked(disputeId, jurorAddress);
+  function isEligible(uint256 disputeId, address juror) external view returns (bool) {
+    T.Dispute storage d = _dispute(disputeId);
+    return _eligible(disputeId, juror, d.company, d.whitehat);
   }
 
   function openDispute(
-    uint256,
-    address,
-    address,
-    uint256,
-    uint256
-  ) external payable onlySubmissions returns (uint256) {
-    revert NotImplemented();
+    uint256 submissionId, address company, address whitehat, uint256 rejectionBond, uint256 disputeBond
+  ) external payable onlySubmissions returns (uint256 disputeId) {
+    require(configured, PolicyNotConfigured());
+    require(company != address(0) && whitehat != address(0), InvalidPolicy());
+    require(msg.value == rejectionBond + disputeBond, IncorrectPayment());
+    require(disputeForSubmission[submissionId] == 0, DuplicateDispute());
+    disputeId = nextDisputeId++;
+    T.Dispute storage d = disputes[disputeId];
+    d.submissionId = submissionId;
+    d.company = company;
+    d.whitehat = whitehat;
+    d.rejectionBond = rejectionBond;
+    d.disputeBond = disputeBond;
+    d.level = 1;
+    d.status = T.DisputeStatus.Active;
+    disputeForSubmission[submissionId] = disputeId;
+    // For automatic Company-timeout disputes the beneficiary is still the Whitehat,
+    // never the unrelated address that called Submissions.finalize.
+    levelAccounts[disputeId][1].applicant = whitehat;
+    _newRound(disputeId, d);
+    emit DisputeOpened(disputeId, submissionId);
+  }
+
+  function _newRound(uint256 disputeId, T.Dispute storage d) private {
+    uint256 roundId = nextRoundId++;
+    d.roundId = roundId;
+    roundAtLevel[disputeId][d.level] = roundId;
+    T.Round storage r = rounds[roundId];
+    r.disputeId = disputeId;
+    r.level = d.level;
+    r.phase = T.Phase.Selecting;
+    r.deadline = uint64(block.timestamp) + policy.selectionPeriod;
+  }
+
+  /// @notice Freezes eligibility AND reserves collateral before asking for entropy.
+  /// Selection is a separate transaction: openDispute never synchronously calls Submissions.
+  function requestPanel(uint256 roundId) external {
+    T.Round storage r = rounds[roundId];
+    require(r.phase == T.Phase.Selecting && r.requestId == 0, WrongPhase());
+    require(block.timestamp < r.deadline, DeadlineExpired());
+    T.Dispute storage d = disputes[r.disputeId];
+    uint256 requiredFee = levelFee(r.level);
+    if (r.level == 1) {
+      require(sponsoredFees[d.submissionId] >= requiredFee, IncorrectPayment());
+      sponsoredFees[d.submissionId] -= requiredFee;
+      r.feeBudget = requiredFee;
+      r.feeSponsor = feeSponsors[d.submissionId];
+    }
+    uint256 size = uint256(r.level) * 2 + 1;
+    for (uint256 i = 0; i < jurorPool.length; i++) {
+      address juror = jurorPool[i];
+      if (_eligible(r.disputeId, juror, d.company, d.whitehat)) {
+        _reserve(r.disputeId, juror);
+        r.candidates.push(juror);
+        encryptionKeyHash[roundId][juror] = keccak256(keyRegistry.keyOf(juror));
+      }
+    }
+    if (r.candidates.length < size) {
+      _failRound(roundId);
+      return;
+    }
+    try randomnessProvider.requestRandomness() returns (uint256 requestId) {
+      require(requestId != 0 && requestRound[requestId] == 0, InvalidPolicy());
+      r.requestId = requestId;
+      requestRound[requestId] = roundId;
+      emit PanelRequested(r.disputeId, roundId, requestId, keccak256(abi.encode(r.candidates)));
+    } catch {
+      _failRound(roundId);
+    }
+  }
+
+  /// @notice Stores only entropy. Duplicate, unknown, expired and obsolete callbacks are ignored.
+  function receiveRandomness(uint256 requestId, uint256 seed) external {
+    require(msg.sender == address(randomnessProvider), UnauthorizedParty());
+    T.Round storage r = rounds[requestRound[requestId]];
+    if (r.phase != T.Phase.Selecting || r.entropyReady || block.timestamp >= r.deadline) return;
+    r.seed = seed;
+    r.entropyReady = true;
+  }
+
+  function selectPanel(uint256 roundId) external {
+    T.Round storage r = rounds[roundId];
+    require(r.phase == T.Phase.Selecting && r.entropyReady, WrongPhase());
+    require(block.timestamp < r.deadline, DeadlineExpired());
+    uint256 size = uint256(r.level) * 2 + 1;
+    uint256 count = r.candidates.length > size ? size + 1 : size;
+    address[] memory pool = r.candidates;
+    uint256 nonce;
+    for (uint256 i = 0; i < count; i++) {
+      uint256 remaining = pool.length - i;
+      uint256 threshold;
+      unchecked { threshold = (0 - remaining) % remaining; }
+      uint256 word;
+      do { word = uint256(keccak256(abi.encode(r.seed, roundId, nonce++))); } while (word < threshold);
+      uint256 index = i + word % remaining;
+      (pool[i], pool[index]) = (pool[index], pool[i]);
+      address juror = pool[i];
+      r.selected.push(juror);
+      usedJurors[r.disputeId][juror] = true;
+      votingPanel[roundId][juror] = true;
+      if (i < size) {
+        r.seats.push(juror);
+        activeSeat[roundId][juror] = true;
+      } else r.standby = juror;
+    }
+    for (uint256 i = count; i < pool.length; i++) _release(r.disputeId, pool[i]);
+    r.phase = T.Phase.Evidence;
+    r.deadline = uint64(block.timestamp) + policy.evidencePeriod;
+    emit PanelSelected(r.disputeId, roundId, r.seats, r.standby);
+  }
+
+  /// @notice Hash of the committed report package and encrypted panel delivery manifest.
+  /// No plaintext, salt or decryption key belongs on chain. Jurors verify report identity privately.
+  function submitEvidence(uint256 roundId, bytes32 evidenceHash) external {
+    T.Round storage r = rounds[roundId];
+    require(r.phase == T.Phase.Evidence, WrongPhase());
+    require(block.timestamp < r.deadline, DeadlineExpired());
+    require(msg.sender == disputes[r.disputeId].whitehat, UnauthorizedParty());
+    require(evidenceHash != bytes32(0) && r.evidenceHash == bytes32(0), InvalidPolicy());
+    r.evidenceHash = evidenceHash;
+    emit EvidenceAnchored(roundId, evidenceHash);
+  }
+
+  function acknowledgeEvidence(uint256 roundId, bytes32 evidenceHash) external {
+    T.Round storage r = rounds[roundId];
+    require(r.phase == T.Phase.Evidence, WrongPhase());
+    require(block.timestamp < r.deadline, DeadlineExpired());
+    require(votingPanel[roundId][msg.sender], JurorNotOnPanel());
+    require(r.evidenceHash != bytes32(0) && r.evidenceHash == evidenceHash, InvalidPolicy());
+    evidenceAcknowledged[roundId][msg.sender] = true;
+  }
+
+  function beginVoting(uint256 roundId) external {
+    T.Round storage r = rounds[roundId];
+    require(r.phase == T.Phase.Evidence, WrongPhase());
+    require(block.timestamp < r.deadline, DeadlineExpired());
+    for (uint256 i = 0; i < r.selected.length; i++) require(evidenceAcknowledged[roundId][r.selected[i]], WrongPhase());
+    uint64 commitDeadline = uint64(block.timestamp) + policy.commitPeriod;
+    uint64 revealDeadline = commitDeadline + policy.revealPeriod;
+    voting[roundId] = Voting(disputes[r.disputeId].submissionId, commitDeadline, revealDeadline, 0, 0);
+    r.originalRevealDeadline = revealDeadline;
+    r.deadline = commitDeadline;
+    r.phase = T.Phase.Commit;
+    emit VotingStarted(roundId, commitDeadline, revealDeadline);
+  }
+
+  /// @notice Applies expired phases; no caller can choose a replacement or extend its deadline.
+  function advanceRound(uint256 roundId) external {
+    T.Round storage r = rounds[roundId];
+    if (r.phase == T.Phase.Selecting || r.phase == T.Phase.Evidence) {
+      require(block.timestamp >= r.deadline, DeadlineNotReached());
+      _failRound(roundId);
+      return;
+    }
+    if (r.phase == T.Phase.Commit) {
+      require(block.timestamp >= r.deadline, DeadlineNotReached());
+      for (uint256 i = 0; i < r.selected.length; i++) {
+        address juror = r.selected[i];
+        if (votes[roundId][juror].commitment == bytes32(0)) _fault(r.disputeId, roundId, r.level, juror, true);
+      }
+      if (!_replaceMissing(roundId, true)) { _failRound(roundId); return; }
+      r.phase = T.Phase.Reveal;
+      r.deadline = r.originalRevealDeadline;
+      return;
+    }
+    require(r.phase == T.Phase.Reveal, WrongPhase());
+    uint256 count = voting[roundId].validVotes + voting[roundId].invalidVotes;
+    if (count == r.seats.length) { _rule(roundId); return; }
+    require(block.timestamp >= r.deadline, DeadlineNotReached());
+    bool missedDeadline;
+    for (uint256 i = 0; i < r.seats.length; i++) {
+      address juror = r.seats[i];
+      bool due = juror != r.standby || block.timestamp >= voting[roundId].revealDeadline;
+      if (!votes[roundId][juror].revealed && due) {
+        missedDeadline = true;
+        _fault(r.disputeId, roundId, r.level, juror, false);
+      }
+    }
+    if (r.replacementUsed && !missedDeadline) {
+      r.deadline = voting[roundId].revealDeadline;
+      return;
+    }
+    if (!_replaceMissing(roundId, false)) { _failRound(roundId); return; }
+    r.deadline = voting[roundId].revealDeadline;
+    // This extension is set once. Even a late activation gives the standby a full day.
+  }
+
+  function _replaceMissing(uint256 roundId, bool commitPhase) private returns (bool) {
+    T.Round storage r = rounds[roundId];
+    uint256 missing;
+    uint256 seat;
+    for (uint256 i = 0; i < r.seats.length; i++) {
+      Vote storage vote = votes[roundId][r.seats[i]];
+      if (commitPhase ? vote.commitment == bytes32(0) : !vote.revealed) { missing++; seat = i; }
+    }
+    if (missing == 0) return true;
+    if (missing != 1 || r.replacementUsed || r.standby == address(0) || votes[roundId][r.standby].commitment == bytes32(0)) return false;
+    address removed = r.seats[seat];
+    activeSeat[roundId][removed] = false;
+    r.seats[seat] = r.standby;
+    activeSeat[roundId][r.standby] = true;
+    r.replacementUsed = true;
+    uint64 base = block.timestamp > r.originalRevealDeadline ? uint64(block.timestamp) : r.originalRevealDeadline;
+    voting[roundId].revealDeadline = base + REPLACEMENT_EXTENSION;
+    emit JurorReplaced(roundId, removed, r.standby, voting[roundId].revealDeadline);
+    return true;
+  }
+
+  function _rule(uint256 roundId) private {
+    T.Round storage r = rounds[roundId];
+    r.phase = T.Phase.Complete;
+    T.Dispute storage d = disputes[r.disputeId];
+    d.hasRuling = true;
+    d.valid = voting[roundId].validVotes > voting[roundId].invalidVotes;
+    if (d.level == 3) { _finish(r.disputeId, false); return; }
+    d.status = T.DisputeStatus.Appealable;
+    d.appealDeadline = uint64(block.timestamp) + policy.appealPeriod;
+    emit ProvisionalRuling(r.disputeId, roundId, d.valid, d.appealDeadline);
+  }
+
+  function appeal(uint256 disputeId) external payable {
+    T.Dispute storage d = _dispute(disputeId);
+    require(d.status == T.DisputeStatus.Appealable && d.level < 3, WrongPhase());
+    require(block.timestamp < d.appealDeadline, DeadlineExpired());
+    require(msg.sender == (d.valid ? d.company : d.whitehat), UnauthorizedParty());
+    uint8 nextLevel = d.level + 1;
+    require(msg.value == levelFee(nextLevel) + policy.appealBond, IncorrectPayment());
+    d.level = nextLevel;
+    d.status = T.DisputeStatus.Active;
+    levelAccounts[disputeId][nextLevel].applicant = msg.sender;
+    levelAccounts[disputeId][nextLevel].appealBond = policy.appealBond;
+    _newRound(disputeId, d);
+    T.Round storage r = rounds[d.roundId];
+    r.feeBudget = levelFee(nextLevel);
+    r.feeSponsor = msg.sender;
+  }
+
+  function finalizeDispute(uint256 disputeId) external {
+    T.Dispute storage d = _dispute(disputeId);
+    require(d.status == T.DisputeStatus.Appealable, WrongPhase());
+    require(block.timestamp >= d.appealDeadline, DeadlineNotReached());
+    _finish(disputeId, false);
+  }
+
+  function _failRound(uint256 roundId) private {
+    T.Round storage r = rounds[roundId];
+    emit RoundFailed(roundId, r.phase);
+    // A selection failure has no selected panel; all frozen candidates must be released.
+    if (r.phase == T.Phase.Selecting) {
+      for (uint256 i = 0; i < r.candidates.length; i++) _release(r.disputeId, r.candidates[i]);
+    }
+    r.phase = T.Phase.Failed;
+    _finish(r.disputeId, !disputes[r.disputeId].hasRuling);
+  }
+
+  function _finish(uint256 disputeId, bool aborted) private {
+    T.Dispute storage d = disputes[disputeId];
+    require(!d.accounted, WrongPhase());
+    d.status = aborted ? T.DisputeStatus.AbortedNoRuling : T.DisputeStatus.Final;
+    d.accounted = true;
+    _allocateBondsAndPenalties(disputeId, d);
+    for (uint8 level = 1; level <= d.level; level++) {
+      uint256 roundId = roundAtLevel[disputeId][level];
+      T.Round storage r = rounds[roundId];
+      uint256 fees;
+      for (uint256 i = 0; i < r.selected.length; i++) {
+        address juror = r.selected[i];
+        uint256 fee = votes[roundId][juror].revealed ? policy.jurorFee : 0;
+        if (juror == r.standby && votes[roundId][juror].commitment != bytes32(0) && !faultRecorded[roundId][juror]) fee += policy.standbyFee;
+        fees += fee;
+        claimable[juror] += fee;
+        _release(disputeId, juror);
+      }
+      claimable[r.feeSponsor] += r.feeBudget - fees;
+    }
+    emit DisputeFinalized(disputeId, d.hasRuling, d.valid);
+    if (d.hasRuling) emit Ruled(disputeId, d.submissionId, d.valid);
+  }
+
+  /// @notice Retries only delivery, never the economic accounting. Recipient state reverts atomically on failure.
+  function deliverRuling(uint256 disputeId) external returns (bool delivered) {
+    T.Dispute storage d = _dispute(disputeId);
+    require(d.accounted && !d.delivered, WrongPhase());
+    require(submissions.code.length != 0, InvalidPolicy());
+    d.delivered = true;
+    bytes memory data = d.hasRuling
+      ? abi.encodeCall(ISubmissions.onRuling, (d.submissionId, d.valid))
+      : abi.encodeCall(IArbitrationAbortReceiver.onArbitrationAborted, (d.submissionId));
+    (delivered, ) = submissions.call(data);
+    if (!delivered) d.delivered = false;
+    emit RulingDelivery(disputeId, delivered);
+  }
+
+  function _checkCommit(uint256 roundId, address) internal view override {
+    // Legacy harness rounds have no lifecycle record; production cannot create those rounds.
+    if (rounds[roundId].phase != T.Phase.None) require(rounds[roundId].phase == T.Phase.Commit, WrongPhase());
+  }
+
+  function _checkReveal(uint256 roundId, address juror) internal view override {
+    if (rounds[roundId].phase != T.Phase.None) {
+      require(rounds[roundId].phase == T.Phase.Reveal, WrongPhase());
+      require(activeSeat[roundId][juror], JurorNotOnPanel());
+      if (juror != rounds[roundId].standby) require(block.timestamp < rounds[roundId].originalRevealDeadline, NotRevealPeriod());
+    }
+  }
+
+  function _dispute(uint256 disputeId) private view returns (T.Dispute storage d) {
+    d = disputes[disputeId];
+    require(d.status != T.DisputeStatus.None, WrongPhase());
   }
 }

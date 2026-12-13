@@ -4,8 +4,9 @@ pragma solidity ^0.8.34;
 import {ISubmissions} from "./interfaces/ISubmissions.sol";
 import {IArbitration} from "./interfaces/IArbitration.sol";
 import {IBountyEscrow} from "./interfaces/IBountyEscrow.sol";
+import {IArbitrationAbortReceiver} from "./interfaces/IArbitrationAbortReceiver.sol";
 
-contract Submissions is ISubmissions {
+contract Submissions is ISubmissions, IArbitrationAbortReceiver {
   bytes32 private constant DOMAIN_TYPEHASH =
     keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
   bytes32 private constant RECEIPT_TYPEHASH = keccak256(
@@ -50,6 +51,8 @@ contract Submissions is ISubmissions {
   error NoBondsToClaim();
   error BondTransferFailed();
   error ReentrantCall();
+
+  event ArbitrationAborted(uint256 indexed submissionId);
 
   modifier nonReentrant() {
     require(!entered, ReentrantCall());
@@ -205,6 +208,17 @@ contract Submissions is ISubmissions {
     delete claimableBonds[msg.sender];
     (bool sent, ) = payable(msg.sender).call{value: amount}("");
     require(sent, BondTransferFailed());
+  }
+
+  /// @notice Additive MVP callback: no invalidity finding and no submission-bond forfeiture.
+  function onArbitrationAborted(uint256 submissionId) external nonReentrant {
+    require(msg.sender == address(arbitration), NotArbitration());
+    Submission storage submission = _activeSubmission(submissionId, Status.Disputed);
+    uint256 bountyId = submission.bountyId;
+    uint64 revealPeriod = escrow.getBounty(bountyId).params.revealPeriod;
+    _close(submissionId, submission, submission.whitehat);
+    _advance(submissionId, queues[bountyId], revealPeriod);
+    emit ArbitrationAborted(submissionId);
   }
 
   function getSubmission(uint256 submissionId) external view returns (Submission memory) {

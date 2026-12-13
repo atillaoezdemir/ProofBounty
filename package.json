@@ -14,7 +14,8 @@
     "test:ts": "hardhat test nodejs",
     "relay": "node relay/server.js",
     "test:relay": "node --test relay/server.test.js",
-    "deploy:local": "hardhat ignition deploy ignition/modules/KeyRegistry.ts --network localhost --reset"
+    "deploy:local": "hardhat ignition deploy ignition/modules/KeyRegistry.ts --network localhost --reset",
+    "demo:arbitration": "hardhat run scripts/arbitration-demo.ts"
   },
   "repository": {
     "type": "git",
