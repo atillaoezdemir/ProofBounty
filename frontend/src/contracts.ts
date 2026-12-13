@@ -1,16 +1,4 @@
-import { type Address, parseAbi } from "viem";
-
-/**
- * Contract addresses on the local Hardhat network. The default is where the first contract
- * deployed by test account #0 on a fresh node lands; set VITE_KEY_REGISTRY_ADDRESS otherwise.
- */
-export const KEY_REGISTRY_ADDRESS = (import.meta.env.VITE_KEY_REGISTRY_ADDRESS ??
-  "0x5FbDB2315678afecb367f032d93F642f64180aa3") as Address;
-
-export const keyRegistryAbi = parseAbi([
-  "function setKey(bytes publicKey)",
-  "function keyOf(address user) view returns (bytes)",
-  "error InvalidKeyLength()",
-]);
-
-export const RELAY_URL: string = import.meta.env.VITE_RELAY_URL ?? "http://127.0.0.1:8787";
+/** All contract addresses and ABIs come from the verified runtime deployment manifest. */
+export const RPC_URL = import.meta.env.VITE_RPC_URL ?? "http://127.0.0.1:8545";
+export const RELAY_URL = import.meta.env.VITE_RELAY_URL ?? "http://127.0.0.1:8787";
+export const DATA_MODE = import.meta.env.VITE_DATA_MODE === "mock" ? "mock" : "chain";

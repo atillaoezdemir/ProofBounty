@@ -292,6 +292,9 @@ Current upstream Submissions instead implements a queue and escalates Company si
 This branch preserves that implementation and records the discrepancy in open-questions.md; it does
 not silently replace those team decisions.
 
+Local services, real frontend integration and restart-safe deployment are described in
+[local-development.md](local-development.md).
+
 ## 9. Future work
 
 - **Privacy-preserving KYC** via zero-knowledge credentials (proving "I am verified" without

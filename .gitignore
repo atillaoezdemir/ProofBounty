@@ -38,3 +38,8 @@
 
 # Ignition deployments to the local node
 /ignition/deployments/chain-31337
+
+# Generated browser deployment manifest (addresses/ABIs change with local chain resets)
+/frontend/public/runtime
+/frontend/test-results
+/frontend/playwright-report

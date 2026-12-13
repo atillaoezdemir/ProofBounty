@@ -14,8 +14,11 @@
     "test:ts": "hardhat test nodejs",
     "relay": "node relay/server.js",
     "test:relay": "node --test relay/server.test.js",
-    "deploy:local": "hardhat ignition deploy ignition/modules/KeyRegistry.ts --network localhost --reset",
-    "demo:arbitration": "hardhat run scripts/arbitration-demo.ts"
+    "deploy:local": "hardhat run scripts/deploy-local.ts --network localhost",
+    "demo:arbitration": "hardhat run scripts/arbitration-demo.ts",
+    "deploy:keys:local": "hardhat ignition deploy ignition/modules/KeyRegistry.ts --network localhost --reset",
+    "watch:deployment": "node docker/deployment-watch.mjs",
+    "verify:local": "node --env-file-if-exists=.env scripts/verify-local.mjs"
   },
   "repository": {
     "type": "git",

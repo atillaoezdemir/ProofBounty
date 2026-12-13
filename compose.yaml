@@ -1,0 +1,79 @@
+name: proofbounty
+
+services:
+  hardhat:
+    build:
+      context: .
+      target: contracts
+    ports:
+      - "127.0.0.1:${RPC_PORT:-8545}:8545"
+    healthcheck:
+      test: ["CMD", "node", "docker/healthcheck.mjs", "rpc"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
+
+  deployment:
+    build:
+      context: .
+      target: contracts
+    command: ["node", "docker/deployment-watch.mjs"]
+    environment:
+      LOCAL_RPC_URL: http://hardhat:8545
+      DEPLOYMENT_DIR: /shared
+    volumes:
+      - deployment:/shared
+    depends_on:
+      hardhat:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "docker/healthcheck.mjs", "deployment"]
+      interval: 3s
+      timeout: 3s
+      retries: 60
+      start_period: 15s
+
+  frontend:
+    build:
+      context: .
+      target: frontend
+    environment:
+      VITE_RPC_URL: http://127.0.0.1:${RPC_PORT:-8545}
+      VITE_RELAY_URL: http://127.0.0.1:${RELAY_PORT:-8787}
+      VITE_DATA_MODE: chain
+      CHOKIDAR_USEPOLLING: "true"
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-3000}:3000"
+    volumes:
+      - deployment:/app/frontend/public/runtime:ro
+      - ./frontend/src:/app/frontend/src:ro
+      - ./frontend/index.html:/app/frontend/index.html:ro
+    depends_on:
+      deployment:
+        condition: service_healthy
+      relay:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  relay:
+    build:
+      context: .
+      target: relay
+    ports:
+      - "127.0.0.1:${RELAY_PORT:-8787}:8787"
+    volumes:
+      - relay-data:/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/threads/health/messages').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  deployment:
+  relay-data:

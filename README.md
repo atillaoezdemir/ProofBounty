@@ -9,7 +9,7 @@ lock the reward in escrow; whitehats are paid by transparent rules instead of on
 Student project for the course "Blockchain und Smart Contracts".
 
 **Status:** Arbitration MVP integrates real submissions and reward escrow, with commit-reveal,
-3/5/7 appeals and one precommitted standby per level. Economic deployment inputs and live testnet
+3/5/7 appeals and one precommitted replacement wave per level. Economic deployment inputs and live testnet
 validation remain open; see [the implementation and limitations](docs/arbitration-mvp.md).
 
 ## Documentation
@@ -23,6 +23,20 @@ validation remain open; see [the implementation and limitations](docs/arbitratio
 - [Pitch deck](https://claude.ai/artifact/J7aFZxpPjfZP4AtQpxwcfP) — the 5-minute project pitch
 
 Tasks are tracked in GitLab issues and boards.
+
+## Local browser preview
+
+```sh
+docker compose up --build -d
+```
+
+Open **http://localhost:3000**. Compose starts Hardhat RPC (31337 / port 8545), actual contract
+setup/seed, the existing relay (8787) and Vite with hot reload. Contract addresses/ABIs update
+automatically after a node reset. The bounty list and create form use real local contracts.
+Stop with `docker compose stop` or remove containers with `docker compose down`.
+See [local-development.md](docs/local-development.md) for wallet import, custom ports, reset behavior,
+what is still a prototype, juror UI limitations and browser tests. Local account keys are public test
+keys printed by the node; no real wallet secret belongs in this environment.
 
 ## Requirements
 

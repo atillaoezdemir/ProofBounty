@@ -259,13 +259,18 @@ An intermediate concurrent-case test incorrectly committed after its deadline; t
 schedule now passes. No final test failure remains. Live testnet/VRF, real encrypted PoC delivery and
 an independent security audit have not been performed. These local results do not assert otherwise.
 
-## Multiple replacement follow-up
+## Multiple replacement and Docker preview follow-up
 
 D-53 supersedes the former single-reserve bound and 18-person capacity assumption. Round.standbys is
 now an array and PanelSelected emits address[] standbys; promotedSeat identifies actual replacements.
 No Submissions or Escrow business rule was changed by this follow-up. Fee prefunding reserves up to
 n standby fees and refunds unused amounts; fee rates and compensation percentages remain open.
 
+See [local-development.md](local-development.md) for the real Docker frontend, automatic address/ABI
+publication, reset protection, funded accounts and browser test instructions. The persistent-node seed
+is separate from npm run demo:arbitration, which still runs an isolated disposable test chain.
 
-Current validation: 140 root tests (137 Solidity, 3 node:test), root TypeScript and the
-isolated arbitration demo pass. The updated runtime is 23,051 bytes.
+Current follow-up validation: 140 root tests (137 Solidity, 3 node:test), root TypeScript and the
+isolated arbitration demo pass. The updated runtime is 23,051 bytes. The local preview additionally
+passes 22 frontend tests, 7 relay tests and 4 Chromium tests; see local-development.md for Docker,
+reset and actual wallet/relay test boundaries. Earlier verification numbers above are historical.

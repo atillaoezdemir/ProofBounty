@@ -141,3 +141,13 @@ Gaps noticed while writing the docs. They are listed here so nobody fills them i
 - Current Submissions implements a head-of-queue workflow, while D-13 specifies parallel report handling. The implementation and `submissions-proposal.md` are preserved pending team agreement; Arbitration integration does not approve a change to D-13.
 - Current Submissions opens a zero-party-bond dispute on Company silence, while D-14 specifies automatic payout. Agree on the policy and jury funding before public deployment; this integration preserves both the existing decision and the other owner's implementation.
 - The local voting foundation entry was renumbered from S-08 to S-10 during integration: upstream S-08 (frontend tests) and S-09 (Ignition deployment) retain their IDs and content.
+
+## Local preview follow-up
+
+- Juror/dispute/commit/reveal/appeal screens are not implemented. Future commitment UI must retain
+  a cryptographically random salt, vote and full chain/contract/round/juror context in a recoverable,
+  encrypted user-controlled record BEFORE sending commit. Losing that record prevents reveal.
+- The frontend now reads/creates real local bounties; title/scope text remains local manifest/browser
+  metadata checked against the on-chain scope hash, not a new shared metadata-storage decision.
+- Docker uses mock randomness and illustrative economic inputs only. The runtime manifest contains
+  public deployment information, never wallet keys or production access credentials.
