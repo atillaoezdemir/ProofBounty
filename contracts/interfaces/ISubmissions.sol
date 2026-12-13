@@ -59,10 +59,11 @@ interface ISubmissions {
 
   // Company
 
-  /// @notice Accepts a report.
+  /// @notice Records acceptance. Payment waits for all earlier claims to be resolved.
   function accept(uint256 submissionId) external;
 
-  /// @notice Rejects with a reason. msg.value must equal the rejection bond.
+  /// @notice Rejects with a reason and immediately lets the next Whitehat reveal.
+  /// The rejected Whitehat keeps their appeal window. msg.value must equal the rejection bond.
   function reject(
     uint256 submissionId,
     bytes32 reasonHash,
@@ -71,12 +72,13 @@ interface ISubmissions {
 
   // Anyone
 
-  /// @notice Advances an expired head or settles a queued submission after payout.
+  /// @notice Finalizes an expired stage by ID or returns an unused report's bond after payout.
   function finalize(uint256 submissionId) external;
 
   /// @notice An unactivated queued submission has a deadline of zero.
   function getSubmission(uint256 submissionId) external view returns (Submission memory);
 
+  /// @notice The current review turn, or zero. Earlier appeals may still be pending.
   function queueHead(uint256 bountyId) external view returns (uint256);
 
   /// @notice Withdraws the caller's credited submission and rejection bonds.

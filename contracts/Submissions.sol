@@ -15,8 +15,11 @@ contract Submissions is ISubmissions {
     0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0;
 
   struct Queue {
-    uint256 head;
+    // Review moves on at rejection. Priority moves on only when an earlier claim closes.
+    uint256 head; // Current reveal/decision, or a Company timeout awaiting arbitration.
+    uint256 first; // Earliest unresolved submission in commit order.
     uint256 tail;
+    uint256 candidate; // Earliest accepted or finally valid report, if any.
     bool paid;
   }
 
@@ -29,6 +32,7 @@ contract Submissions is ISubmissions {
   mapping(uint256 submissionId => Submission submission) private submissions;
   mapping(uint256 bountyId => Queue queue) private queues;
   mapping(uint256 submissionId => uint256 nextId) private nextInQueue;
+  mapping(uint256 submissionId => uint256 previousId) private previousInQueue;
   mapping(uint256 submissionId => uint256 bond) private submissionBonds;
   mapping(uint256 submissionId => uint256 bond) private rejectionBonds;
   mapping(address account => uint256 amount) public claimableBonds;
@@ -68,7 +72,7 @@ contract Submissions is ISubmissions {
   function commit(uint256 bountyId, bytes32 commitment) external payable nonReentrant returns (uint256) {
     IBountyEscrow.Bounty memory bounty = escrow.getBounty(bountyId);
     Queue storage queue = queues[bountyId];
-    require(bounty.open && !queue.paid, BountyNotOpen());
+    require(bounty.open && queue.candidate == 0, BountyNotOpen());
     require(bounty.company != deliverySigner, InvalidDeliverySigner());
     require(msg.value == bounty.params.submissionBond, IncorrectBond());
     require(commitment != bytes32(0), EmptyHash());
@@ -85,10 +89,13 @@ contract Submissions is ISubmissions {
     queue.tail = submissionId;
     emit Committed(submissionId, bountyId, msg.sender, commitment);
     if (previousTail == 0) {
-      _activate(queue, submissionId, bounty.params.revealPeriod);
+      queue.first = submissionId;
     } else {
       nextInQueue[previousTail] = submissionId;
+      previousInQueue[submissionId] = previousTail;
     }
+    // A prior rejection may still be appealable even when nobody is waiting to reveal.
+    if (queue.head == 0) _activate(queue, submissionId, bounty.params.revealPeriod);
 
     escrow.registerPending(bountyId);
     return submissionId;
@@ -121,7 +128,7 @@ contract Submissions is ISubmissions {
     require(msg.sender == bounty.company, NotCompany());
     require(block.timestamp <= submission.deadline, DeadlinePassed());
     emit Accepted(submissionId);
-    _pay(submissionId, submission);
+    _recordValid(submissionId, submission);
   }
 
   function reject(
@@ -142,6 +149,7 @@ contract Submissions is ISubmissions {
     submission.reasonHash = reasonHash;
     submission.conversationHash = conversationHash;
     emit Rejected(submissionId, reasonHash, conversationHash);
+    _activate(queues[submission.bountyId], nextInQueue[submissionId], bounty.params.revealPeriod);
   }
 
   function dispute(uint256 submissionId, bytes32 conversationHash) external payable nonReentrant {
@@ -161,18 +169,19 @@ contract Submissions is ISubmissions {
   function finalize(uint256 submissionId) external nonReentrant {
     Submission storage submission = _getSubmission(submissionId);
     Queue storage queue = queues[submission.bountyId];
-    if (queue.paid && submission.status == Status.Submitted) {
-      // Queued Whitehats never had a chance to deliver. Each can reclaim in constant gas.
+    Status status = submission.status;
+    if (queue.paid && (status == Status.Submitted || status == Status.Revealed)) {
+      // An earlier ruling may win while a later report is already under review.
       _close(submissionId, submission, submission.whitehat);
+      _unlink(submissionId, queue);
       return;
     }
 
-    Status status = submission.status;
     require(
       status == Status.Submitted || status == Status.Revealed || status == Status.Rejected,
       InvalidStatus(status)
     );
-    require(queue.head == submissionId, NotQueueHead());
+    if (status != Status.Rejected) require(queue.head == submissionId, NotQueueHead());
     require(block.timestamp > submission.deadline, DeadlineNotPassed());
     IBountyEscrow.Bounty memory bounty = escrow.getBounty(submission.bountyId);
     if (status == Status.Revealed) {
@@ -190,7 +199,7 @@ contract Submissions is ISubmissions {
     require(msg.sender == address(arbitration), NotArbitration());
     Submission storage submission = _activeSubmission(submissionId, Status.Disputed);
     if (valid) {
-      _pay(submissionId, submission);
+      _recordValid(submissionId, submission);
     } else {
       uint256 bountyId = submission.bountyId;
       IBountyEscrow.Bounty memory bounty = escrow.getBounty(bountyId);
@@ -269,13 +278,35 @@ contract Submissions is ISubmissions {
     emit Finalized(submissionId, Status.Closed);
   }
 
-  function _pay(uint256 submissionId, Submission storage submission) private {
+  function _recordValid(uint256 submissionId, Submission storage submission) private {
     Queue storage queue = queues[submission.bountyId];
-    queue.paid = true;
+    uint256 candidate = queue.candidate;
+    // IDs increase in commit order. A valid but later report gets its bond back.
+    if (candidate != 0 && candidate < submissionId) {
+      _close(submissionId, submission, submission.whitehat);
+      _unlink(submissionId, queue);
+      return;
+    }
+    if (candidate != 0) {
+      Submission storage displaced = submissions[candidate];
+      _close(candidate, displaced, displaced.whitehat);
+      _unlink(candidate, queue);
+    }
+
     queue.head = 0;
-    queue.tail = 0;
-    submission.status = Status.Paid;
+    queue.candidate = submissionId;
+    submission.status = Status.Accepted;
     submission.deadline = 0;
+    _payIfReady(queue);
+  }
+
+  function _payIfReady(Queue storage queue) private {
+    uint256 submissionId = queue.candidate;
+    if (submissionId == 0 || queue.paid || queue.first != submissionId) return;
+
+    Submission storage submission = submissions[submissionId];
+    queue.paid = true;
+    submission.status = Status.Paid;
     _creditSubmissionBond(submissionId, submission.whitehat);
 
     escrow.clearPending(submission.bountyId);
@@ -289,10 +320,23 @@ contract Submissions is ISubmissions {
   }
 
   function _advance(uint256 submissionId, Queue storage queue, uint64 revealPeriod) private {
+    // A rejection already advanced review. Only an expired reveal or a Company
+    // timeout ruling can still own the review turn when the submission closes.
+    if (queue.head == submissionId) _activate(queue, nextInQueue[submissionId], revealPeriod);
+    _unlink(submissionId, queue);
+    _payIfReady(queue);
+  }
+
+  // Remove a closed report in constant gas, even when rulings arrive out of order.
+  function _unlink(uint256 submissionId, Queue storage queue) private {
+    uint256 previous = previousInQueue[submissionId];
     uint256 next = nextInQueue[submissionId];
+    if (previous == 0) queue.first = next;
+    else nextInQueue[previous] = next;
+    if (next == 0) queue.tail = previous;
+    else previousInQueue[next] = previous;
+    delete previousInQueue[submissionId];
     delete nextInQueue[submissionId];
-    if (next == 0) queue.tail = 0;
-    _activate(queue, next, revealPeriod);
   }
 
   function _activate(Queue storage queue, uint256 submissionId, uint64 revealPeriod) private {
@@ -306,7 +350,10 @@ contract Submissions is ISubmissions {
   function _activeSubmission(uint256 id, Status expected) private view returns (Submission storage submission) {
     submission = _getSubmission(id);
     require(submission.status == expected, InvalidStatus(submission.status));
-    require(queues[submission.bountyId].head == id, NotQueueHead());
+    // Appeals and rulings belong to the individual submission, independent of review.
+    if (expected == Status.Submitted || expected == Status.Revealed) {
+      require(queues[submission.bountyId].head == id, NotQueueHead());
+    }
   }
 
   function _getSubmission(uint256 id) private view returns (Submission storage submission) {
