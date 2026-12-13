@@ -60,8 +60,6 @@ Known gaps:
 
 ## Off-chain and frontend
 
-- Off-chain delivery channel for the demo (e.g. IPFS with encryption, a simple server, or a
-  wallet-based messaging service).
 - Frontend scope for the demo.
 
 ## Reproduction environment and target versions
@@ -107,3 +105,12 @@ Gaps noticed while writing the docs. They are listed here so nobody fills them i
   hashes? The mock form uses keccak256 of the UTF-8 text.
 - **Known-issues secrecy.** The hash of a short known-issues list can be guessed by trial hashing.
   Does it need a salt?
+
+## Raised while building the messaging prototype (not yet discussed by the team)
+
+- **Withheld messages.** The relay can hold back messages. Messages after the last anchored
+  conversation hash can be dropped without anyone noticing. Who runs the relay in the demo?
+- **Blocked threads.** The relay checks no signatures, so anyone can append a message to a thread
+  and block it for the participants. Should the relay verify signatures and participants?
+- **Key derivation.** The derived key depends on deterministic wallet signatures, and a site that
+  gets a user to sign the same message learns the key. Is this acceptable for the demo?
