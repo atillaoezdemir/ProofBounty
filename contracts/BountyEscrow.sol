@@ -3,18 +3,34 @@ pragma solidity ^0.8.34;
 
 import {IBountyEscrow} from "./interfaces/IBountyEscrow.sol";
 import {Linked} from "./shared/Linked.sol";
-import {NotImplemented} from "./shared/NotImplemented.sol";
 
 contract BountyEscrow is IBountyEscrow, Linked {
+  struct WithdrawalRequest {
+    bool requested;
+    uint256 availableAt;
+  }
+
   error InvalidReward();
   error RewardMismatch();
   error InvalidPeriod();
   error InvalidBondAmount();
   error InvalidVersionHashes();
+  error UnknownBounty();
+  error BountyNotOpen();
+  error NotCompany();
+  error NoPendingSubmissions();
+  error PendingSubmissions();
+  error WithdrawalNotRequested();
+  error WithdrawalAlreadyRequested();
+  error NoticePeriodNotElapsed();
+  error TransferFailed();
 
   // 1-based so bountyId == 0 always maps to an empty Bounty record.
   uint256 private nextBountyId = 1;
   mapping(uint256 => Bounty) private bounties;
+  mapping(uint256 => uint256) private escrowedRewards;
+  mapping(uint256 => uint256) private pendingCounts;
+  mapping(uint256 => WithdrawalRequest) private withdrawalRequests;
 
   function createBounty(BountyParams calldata params) external payable returns (uint256 bountyId) {
     require(params.reward != 0, InvalidReward());
@@ -34,35 +50,80 @@ contract BountyEscrow is IBountyEscrow, Linked {
 
     bountyId = nextBountyId++;
     bounties[bountyId] = Bounty({company: msg.sender, open: true, params: params});
+    escrowedRewards[bountyId] = params.reward;
 
     emit BountyCreated(bountyId, msg.sender);
   }
 
-  function requestWithdrawal(uint256) external {
-    revert NotImplemented();
+  function requestWithdrawal(uint256 bountyId) external {
+    Bounty storage bounty = bounties[bountyId];
+    require(bounty.open, BountyNotOpen());
+    require(msg.sender == bounty.company, NotCompany());
+
+    WithdrawalRequest storage request = withdrawalRequests[bountyId];
+    require(!request.requested, WithdrawalAlreadyRequested());
+
+    uint256 availableAt = block.timestamp + bounty.params.noticePeriod;
+    request.requested = true;
+    request.availableAt = availableAt;
+
+    emit WithdrawalRequested(bountyId, availableAt);
   }
 
-  function withdraw(uint256) external {
-    revert NotImplemented();
+  function withdraw(uint256 bountyId) external {
+    Bounty storage bounty = bounties[bountyId];
+    require(bounty.open, BountyNotOpen());
+    require(msg.sender == bounty.company, NotCompany());
+
+    WithdrawalRequest storage request = withdrawalRequests[bountyId];
+    require(request.requested, WithdrawalNotRequested());
+    require(block.timestamp >= request.availableAt, NoticePeriodNotElapsed());
+    require(pendingCounts[bountyId] == 0, PendingSubmissions());
+
+    // Update state before transferring ETH so reentrant calls see the closed bounty and zero balance.
+    uint256 reward = escrowedRewards[bountyId];
+    escrowedRewards[bountyId] = 0;
+    bounty.open = false;
+
+    (bool sent, ) = payable(bounty.company).call{value: reward}("");
+    require(sent, TransferFailed());
+
+    emit BountyClosed(bountyId);
   }
 
   function getBounty(uint256 bountyId) external view returns (Bounty memory) {
     return bounties[bountyId];
   }
 
-  function pendingCount(uint256) external view returns (uint256) {
-    revert NotImplemented();
+  function pendingCount(uint256 bountyId) external view returns (uint256) {
+    return pendingCounts[bountyId];
   }
 
-  function registerPending(uint256) external onlySubmissions {
-    revert NotImplemented();
+  function registerPending(uint256 bountyId) external onlySubmissions {
+    require(bounties[bountyId].open, BountyNotOpen());
+    pendingCounts[bountyId] += 1;
   }
 
-  function clearPending(uint256) external onlySubmissions {
-    revert NotImplemented();
+  function clearPending(uint256 bountyId) external onlySubmissions {
+    require(bounties[bountyId].company != address(0), UnknownBounty());
+    require(pendingCounts[bountyId] != 0, NoPendingSubmissions());
+    pendingCounts[bountyId] -= 1;
   }
 
-  function payout(uint256, address) external onlySubmissions {
-    revert NotImplemented();
+  function payout(uint256 bountyId, address whitehat) external onlySubmissions {
+    Bounty storage bounty = bounties[bountyId];
+    require(bounty.open, BountyNotOpen());
+    require(whitehat != address(0), ZeroAddress());
+
+    // Update state before transferring ETH so reentrant calls see the closed bounty and zero balance.
+    uint256 reward = escrowedRewards[bountyId];
+    escrowedRewards[bountyId] = 0;
+    bounty.open = false;
+
+    (bool sent, ) = payable(whitehat).call{value: reward}("");
+    require(sent, TransferFailed());
+
+    emit RewardPaid(bountyId, whitehat, reward);
+    emit BountyClosed(bountyId);
   }
 }
