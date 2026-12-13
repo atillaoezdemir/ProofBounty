@@ -9,6 +9,36 @@ interface IArbitration {
     uint256 activePanels;
   }
 
+  struct Voting {
+    uint256 submissionId;
+    uint64 commitDeadline;
+    uint64 revealDeadline;
+    uint256 validVotes;
+    uint256 invalidVotes;
+  }
+
+  struct Vote {
+    bytes32 commitment;
+    bool revealed;
+    bool valid;
+  }
+
+  error VotingAlreadyStarted();
+  error VotingNotStarted();
+  error InvalidVotingDeadlines();
+  error InvalidPanel();
+  error CommitPeriodEnded();
+  error NotRevealPeriod();
+  error EmptyVoteCommitment();
+  error VoteAlreadyCommitted();
+  error VoteNotCommitted();
+  error VoteAlreadyRevealed();
+  error VoteCommitmentMismatch();
+
+  event VotingStarted(uint256 indexed disputeId, uint64 commitDeadline, uint64 revealDeadline);
+  event VoteCommitted(uint256 indexed disputeId, address indexed juror, bytes32 commitment);
+  event VoteRevealed(uint256 indexed disputeId, address indexed juror, bool valid);
+
   error JurorAlreadyRegistered();
   error JurorNotRegistered();
   error InvalidStakeAmount();
@@ -47,6 +77,19 @@ interface IArbitration {
 
   /// @notice Whether the dispute currently holds a lock on this juror's stake.
   function isJurorStakeLocked(uint256 disputeId, address juror) external view returns (bool);
+
+  /// @notice Commits one immutable, nonzero vote before the commit deadline. Selected jurors only.
+  /// Hash: keccak256(abi.encode(chainId, arbitrationAddress, disputeId, juror, valid, salt)).
+  function commitVote(uint256 disputeId, bytes32 commitment) external;
+
+  /// @notice Reveals after the commit deadline and before the reveal deadline.
+  function revealVote(uint256 disputeId, bool valid, bytes32 salt) external;
+
+  /// @notice Deadlines and raw reveal counts, not a ruling. Reverts for an unstarted round.
+  function getVoting(uint256 disputeId) external view returns (Voting memory);
+
+  /// @notice Commitment and reveal record. Reverts for an unstarted round.
+  function getVote(uint256 disputeId, address juror) external view returns (Vote memory);
 
   /// @notice Opens a dispute. Only the submissions contract. msg.value must equal
   /// rejectionBond + disputeBond; arbitration returns the winner's bond and pays the jurors.

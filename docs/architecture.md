@@ -289,6 +289,30 @@ Panel selection (#8) will call the lock hook when assigning a juror. Settlement 
 rewards and penalties before calling the unlock hook. `openDispute` remains a skeleton until #8;
 this staking change does not select panels, settle disputes, or implement incentives.
 
+### Voting foundation (#9, partial)
+
+`commitVote(disputeId, commitment)` and `revealVote(disputeId, valid, salt)` implement the
+commit-reveal part of D-28. This can be developed before panel selection (#8): the internal
+`_startVoting` hook accepts the selected panel, submission ID and absolute commit/reveal deadlines.
+It requires a nonempty odd panel of distinct registered jurors with nonzero stakes and locks
+their stakes using the existing hook. #8 should call `_startVoting` once with its selected panel;
+it must not also lock the same panel separately. The production contract has no external voting
+initialization entry point; a test harness supplies panels and deadlines for now.
+
+Only panel members can vote. Each juror commits once before `commitDeadline` and reveals once
+at or after `commitDeadline`, strictly before `revealDeadline`. Commitments use
+`keccak256(abi.encode(chainId, arbitrationAddress, disputeId, juror, valid, salt))` in
+`Commitments.vote`. The chain, contract, dispute and juror bind the vote to its context and prevent
+copied commitments from being revealed in another context. Use a fresh secret random salt per vote.
+An invalid reveal reverts without consuming the juror's chance to reveal correctly.
+
+`getVoting` exposes the deadlines and the counts of revealed valid/invalid votes; `getVote` exposes
+the commitment and reveal record. Each revealed ballot adds one to its corresponding counter.
+These are raw counts, not a quorum check or a ruling. Stakes remain locked after the reveal period.
+No `onRuling` callback, `Ruled` event, bond distribution, juror rewards, penalties or settlement
+unlocks are implemented by this foundation. Missing-reveal treatment, quorum/majority requirements,
+ties (including no reveals), and concrete voting durations await team agreement; #9 stays open.
+
 ## 9. Future work
 
 - **Privacy-preserving KYC** via zero-knowledge credentials (proving "I am verified" without

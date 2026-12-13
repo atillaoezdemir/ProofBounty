@@ -23,4 +23,19 @@ describe("Commitments", async function () {
     );
     assert.equal(await harness.read.report([reportHash, salt, whitehat]), expected);
   });
+
+  it("vote commitment matches the off-chain encoding", async function () {
+    const harness = await viem.deployContract("CommitmentsHarness");
+    const publicClient = await viem.getPublicClient();
+    const chainId = BigInt(await publicClient.getChainId());
+    const juror = "0x00000000000000000000000000000000000000A1";
+    const args = [chainId, harness.address, 1n, juror, true, salt] as const;
+    const expected = keccak256(
+      encodeAbiParameters(
+        parseAbiParameters("uint256, address, uint256, address, bool, bytes32"),
+        args,
+      ),
+    );
+    assert.equal(await harness.read.vote(args), expected);
+  });
 });

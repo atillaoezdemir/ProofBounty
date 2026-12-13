@@ -57,6 +57,14 @@ Known gaps:
 - Juror selection randomness method (and documenting its limitations).
 - Panel size.
 - Whether an appeal round is included.
+- Voting commit and reveal durations, and when voting starts relative to evidence delivery.
+- Missing reveals: how do abstentions affect the quorum and majority required for a ruling?
+- Ties among revealed votes, including no reveals: retry, a new panel, a default result, or another
+  mechanism? An odd selected panel does not prevent ties if some jurors fail to reveal.
+
+The partial #9 implementation provides commit/reveal, deadlines supplied through an internal hook,
+raw reveal counts and tests. It deliberately does not choose these ruling policies or call
+`onRuling`; #9 cannot be completed until the team agrees and #8 supplies real panels.
 
 ## Off-chain and frontend
 

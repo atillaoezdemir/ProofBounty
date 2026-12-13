@@ -3,12 +3,87 @@ pragma solidity ^0.8.34;
 
 import {IArbitration} from "./interfaces/IArbitration.sol";
 import {Linked} from "./shared/Linked.sol";
+import {Commitments} from "./shared/Commitments.sol";
 import {NotImplemented} from "./shared/NotImplemented.sol";
 
 contract Arbitration is IArbitration, Linked {
   mapping(address => Juror) private jurors;
   address[] private jurorPool;
   mapping(uint256 => mapping(address => bool)) private jurorStakeLocks;
+  mapping(uint256 => Voting) private voting;
+  mapping(uint256 => mapping(address => bool)) private votingPanel;
+  mapping(uint256 => mapping(address => Vote)) private votes;
+
+  /// @dev #8 must call this with its selected panel and configured deadlines.
+  /// No external caller can create a voting round in the production contract.
+  function _startVoting(
+    uint256 disputeId,
+    uint256 submissionId,
+    address[] memory panel,
+    uint64 commitDeadline,
+    uint64 revealDeadline
+  ) internal {
+    require(voting[disputeId].commitDeadline == 0, VotingAlreadyStarted());
+    require(
+      commitDeadline > block.timestamp && revealDeadline > commitDeadline,
+      InvalidVotingDeadlines()
+    );
+    require(panel.length != 0 && panel.length % 2 == 1, InvalidPanel());
+    voting[disputeId] = Voting(submissionId, commitDeadline, revealDeadline, 0, 0);
+    for (uint256 i = 0; i < panel.length; i++) {
+      _lockJurorStake(disputeId, panel[i]);
+      votingPanel[disputeId][panel[i]] = true;
+    }
+    emit VotingStarted(disputeId, commitDeadline, revealDeadline);
+  }
+
+  function commitVote(uint256 disputeId, bytes32 commitment) external {
+    Voting storage round = _getVoting(disputeId);
+    require(votingPanel[disputeId][msg.sender], JurorNotOnPanel());
+    require(block.timestamp < round.commitDeadline, CommitPeriodEnded());
+    require(commitment != bytes32(0), EmptyVoteCommitment());
+    Vote storage vote = votes[disputeId][msg.sender];
+    require(vote.commitment == bytes32(0), VoteAlreadyCommitted());
+    vote.commitment = commitment;
+    emit VoteCommitted(disputeId, msg.sender, commitment);
+  }
+
+  function revealVote(uint256 disputeId, bool valid, bytes32 salt) external {
+    Voting storage round = _getVoting(disputeId);
+    require(votingPanel[disputeId][msg.sender], JurorNotOnPanel());
+    require(
+      block.timestamp >= round.commitDeadline && block.timestamp < round.revealDeadline,
+      NotRevealPeriod()
+    );
+    Vote storage vote = votes[disputeId][msg.sender];
+    require(vote.commitment != bytes32(0), VoteNotCommitted());
+    require(!vote.revealed, VoteAlreadyRevealed());
+    require(
+      vote.commitment == Commitments.vote(
+        block.chainid, address(this), disputeId, msg.sender, valid, salt
+      ),
+      VoteCommitmentMismatch()
+    );
+    vote.revealed = true;
+    vote.valid = valid;
+    if (valid) round.validVotes += 1;
+    else round.invalidVotes += 1;
+    emit VoteRevealed(disputeId, msg.sender, valid);
+  }
+
+  function getVoting(uint256 disputeId) external view returns (Voting memory) {
+    return _getVoting(disputeId);
+  }
+
+  function getVote(uint256 disputeId, address juror) external view returns (Vote memory) {
+    _getVoting(disputeId);
+    return votes[disputeId][juror];
+  }
+
+  function _getVoting(uint256 disputeId) internal view returns (Voting storage round) {
+    round = voting[disputeId];
+    require(round.commitDeadline != 0, VotingNotStarted());
+  }
 
   function registerJuror() external {
     require(!jurors[msg.sender].registered, JurorAlreadyRegistered());
