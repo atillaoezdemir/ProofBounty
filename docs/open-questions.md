@@ -62,7 +62,7 @@ Implemented design and accepted limitations: [arbitration-mvp.md](arbitration-mv
   compensation separately (abortedCompensationBps); do not silently treat an abort as a loss.
 - Choose forfeitedBondRecipient, and confirm the D-34 integration with Submissions' submission bond.
 - Choose selection/evidence/commit/reveal/appeal durations, faultThreshold and suspensionPeriod.
-  The additional standby reveal extension is already 24 hours; one promotion per level is the MVP bound.
+  The additional standby reveal extension is already 24 hours; one simultaneous wave with up to 3/5/7 promotions is the MVP bound (D-53).
 - Review the additive onArbitrationAborted callback and completed Escrow implementation with owners
   before merge. Agree on any recovery for permanent misdeployment/immutable callback bugs; current
   delivery retries handle temporary failure and preserve exactly-once economic accounting.

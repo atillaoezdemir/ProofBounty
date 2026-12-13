@@ -258,10 +258,11 @@ are described in [arbitration-mvp.md](arbitration-mvp.md).
   Acknowledgments do not cryptographically prove delivery, decryption or environment availability.
 - **Voting:** every active seat must complete one immutable commit and valid reveal. Each juror has
   one vote. A majority exists only when every active seat is filled with a valid vote.
-- **Replacement:** at most one preselected standby per level, committing before any active reveal.
-  Only a faulty active seat is replaced. Valid existing participation stays intact. The standby gets
-  an additional 24-hour reveal window; original jurors keep their original deadline. There is no
-  whole-panel retry or recruitment after public reveals. Maximum selected cohort is 4+6+8=18.
+- **Replacement:** up to 3/5/7 preselected standbys per level, committing before any active reveal.
+  All faulty active seats are replaced together in one bounded wave after original reveal expiry,
+  collecting both commit and reveal omissions. Valid participation stays intact; each replacement gets
+  24 hours. Original jurors keep their original deadline. There is no second wave or recruitment after
+  public reveals. Maximum selected cohort with reserves is 6+10+14=30.
 - **Stake and penalties:** the S-07 registration and whole-balance withdrawal locks remain. Each case
   separately reserves its participation collateral; top-ups do not enlarge an old penalty. Missing
   commits/required reveals cause one behavior-based fault and move that allocation to penalty escrow.

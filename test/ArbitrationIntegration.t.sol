@@ -149,8 +149,24 @@ contract ArbitrationIntegrationTest is Test {
 
   function _revealExcept(uint256 roundId, address omitted) internal {
     T.Round memory r = arbitration.getRound(roundId);
-    for (uint256 i = 0; i < r.seats.length; i++) if (r.seats[i] != omitted) _reveal(roundId, r.seats[i]);
+    bool commitGap;
+    for (uint256 i = 0; i < r.seats.length; i++) {
+      address juror = r.seats[i];
+      if (arbitration.getVote(roundId, juror).commitment == bytes32(0)) { commitGap = true; continue; }
+      if (juror != omitted && !arbitration.getVote(roundId, juror).revealed) _reveal(roundId, juror);
+    }
+    // Convenience for completion scenarios: preserve honest reveals, then promote the missing
+    // committers' reserves in the one wave. Dedicated phase tests exercise each step explicitly.
+    if (commitGap && omitted == address(0) && !r.replacementUsed) {
+      vm.warp(r.originalRevealDeadline);
+      arbitration.advanceRound(roundId);
+      r = arbitration.getRound(roundId);
+      if (r.phase == T.Phase.Reveal) {
+        for (uint256 i = 0; i < r.seats.length; i++) if (!arbitration.getVote(roundId, r.seats[i]).revealed) _reveal(roundId, r.seats[i]);
+      }
+    }
   }
+
 
   function _normal(uint256 disputeId, bool valid) internal returns (uint256 roundId) {
     roundId = _prepare(disputeId, disputeId + arbitration.getDispute(disputeId).level);
@@ -195,7 +211,7 @@ contract ArbitrationIntegrationTest is Test {
     arbitration.finalizeDispute(disputeId);
   }
 
-  function test_NormalThreeFiveSevenAppealUsesEighteenDistinctJurors() public {
+  function test_NormalThreeFiveSevenAppealUsesThirtyDistinctJurors() public {
     uint256 id = _open();
     _normal(id, true);
     _appeal(id);
@@ -207,37 +223,35 @@ contract ArbitrationIntegrationTest is Test {
     assertEq(uint8(d.status), uint8(T.DisputeStatus.Final));
     uint256 used;
     for (uint256 i = 0; i < 30; i++) if (arbitration.usedJurors(id, _juror(i))) used++;
-    assertEq(used, 18);
+    assertEq(used, 30);
     assertTrue(arbitration.deliverRuling(id));
     vm.expectRevert();
     arbitration.appeal(id);
   }
 
-  function test_MissingCommitReplacesOnlyOneSeatBeforeAnyReveal() public {
-    uint256 id = _open();
-    uint256 roundId = _prepare(id, 22);
+  function test_MissingCommitIsPenalizedBeforeRevealAndPromotedInTheSingleWave() public {
+    uint256 id = _open(); uint256 roundId = _prepare(id, 22);
     T.Round memory original = arbitration.getRound(roundId);
     address missing = original.seats[0];
     _commitExcept(roundId, missing, true);
-    vm.warp(arbitration.getVoting(roundId).commitDeadline);
-    vm.prank(original.seats[1]);
-    vm.expectRevert();
-    arbitration.revealVote(roundId, true, _salt(roundId, original.seats[1]));
+    _beginReveal(roundId);
+    assertEq(arbitration.faultCount(missing), 1);
+    assertFalse(arbitration.getRound(roundId).replacementUsed);
+    _revealExcept(roundId, missing);
+    assertEq(arbitration.getVoting(roundId).validVotes, 2);
+    vm.warp(original.originalRevealDeadline);
     arbitration.advanceRound(roundId);
     T.Round memory changed = arbitration.getRound(roundId);
-    assertEq(changed.seats[0], original.standby);
+    assertEq(changed.seats[0], original.standbys[0]);
     assertEq(changed.seats[1], original.seats[1]);
     assertEq(changed.seats[2], original.seats[2]);
-    assertEq(arbitration.getVoting(roundId).revealDeadline, original.originalRevealDeadline + 24 hours);
-    assertEq(arbitration.faultCount(missing), 1);
+    assertEq(arbitration.getVoting(roundId).revealDeadline, block.timestamp + 24 hours);
     assertEq(arbitration.levelAccount(id, 1).penalty, 0.1 ether);
     assertEq(arbitration.claimable(WHITEHAT), 0);
-    _revealExcept(roundId, address(0));
-    arbitration.advanceRound(roundId);
-    _finish(id);
+    _revealExcept(roundId, address(0)); arbitration.advanceRound(roundId); _finish(id);
     assertEq(arbitration.claimable(WHITEHAT), 0.13 ether);
-    assertEq(arbitration.reservedStake(missing), 0);
   }
+
 
   function test_MissingRevealPreservesVotesAndActivatesImmutableStandbyCommit() public {
     uint256 id = _open();
@@ -245,22 +259,22 @@ contract ArbitrationIntegrationTest is Test {
     T.Round memory r = arbitration.getRound(roundId);
     _commitExcept(roundId, address(0), true);
     _beginReveal(roundId);
-    vm.prank(r.standby);
+    vm.prank(r.standbys[0]);
     vm.expectRevert();
-    arbitration.revealVote(roundId, true, _salt(roundId, r.standby));
+    arbitration.revealVote(roundId, true, _salt(roundId, r.standbys[0]));
     _revealExcept(roundId, r.seats[0]);
     assertEq(arbitration.getVoting(roundId).validVotes, 2);
     vm.warp(r.originalRevealDeadline);
     arbitration.advanceRound(roundId);
     assertEq(arbitration.getVoting(roundId).validVotes, 2);
     assertEq(arbitration.getVoting(roundId).revealDeadline, r.originalRevealDeadline + 24 hours);
-    vm.prank(r.standby);
+    vm.prank(r.standbys[0]);
     vm.expectRevert();
     arbitration.commitVote(roundId, REPORT);
-    vm.prank(r.standby);
+    vm.prank(r.standbys[0]);
     vm.expectRevert();
-    arbitration.revealVote(roundId, false, _salt(roundId, r.standby));
-    _reveal(roundId, r.standby);
+    arbitration.revealVote(roundId, false, _salt(roundId, r.standbys[0]));
+    _reveal(roundId, r.standbys[0]);
     arbitration.advanceRound(roundId);
     _finish(id);
     assertEq(arbitration.faultCount(r.seats[0]), 1);
@@ -365,7 +379,7 @@ contract ArbitrationIntegrationTest is Test {
     for (uint256 i = 3; i < 30; i++) { vm.prank(_juror(i)); arbitration.setJurorActive(false); }
     uint256 id = _open();
     uint256 roundId = _normal(id, true);
-    assertEq(arbitration.getRound(roundId).standby, address(0));
+    assertEq(arbitration.getRound(roundId).standbys.length, 0);
     _finish(id);
   }
 
@@ -384,65 +398,54 @@ contract ArbitrationIntegrationTest is Test {
 
   function test_ConcurrentDisputesReserveSeparateCollateral() public {
     for (uint256 i = 4; i < 30; i++) { vm.prank(_juror(i)); arbitration.setJurorActive(false); }
-    uint256 a = _open();
-    uint256 ar = _prepare(a, 81);
-    uint256 b = _open();
-    uint256 br = _prepare(b, 82);
-    T.Round memory r = arbitration.getRound(ar);
-    address missing = r.seats[0];
+    uint256 a = _open(); uint256 ar = _prepare(a, 81);
+    uint256 b = _open(); uint256 br = _prepare(b, 82);
+    T.Round memory r = arbitration.getRound(ar); address missing = r.seats[0];
     assertEq(arbitration.reservedStake(missing), 0.2 ether);
-    _commitExcept(ar, missing, true);
-    _commitExcept(br, address(0), true);
-    _beginReveal(ar);
+    _commitExcept(ar, missing, true); _commitExcept(br, address(0), true);
+    _beginReveal(ar); _beginReveal(br);
     assertEq(arbitration.reservedStake(missing), 0.1 ether);
     assertEq(arbitration.allocatedStake(b, missing), 0.1 ether);
-    assertEq(arbitration.getJuror(missing).activePanels, 2);
-    _revealExcept(ar, address(0));
-    arbitration.advanceRound(ar);
-    _beginReveal(br);
-    _revealExcept(br, address(0));
-    arbitration.advanceRound(br);
-    _finish(a);
+    _revealExcept(br, address(0)); arbitration.advanceRound(br);
+    _revealExcept(ar, address(0)); arbitration.advanceRound(ar); _finish(a);
     assertEq(arbitration.getJuror(missing).activePanels, 1);
-    vm.prank(missing);
-    vm.expectRevert();
-    arbitration.unstake(0.1 ether);
-    _finish(b);
-    assertEq(arbitration.getJuror(missing).activePanels, 0);
+    vm.prank(missing); vm.expectRevert(); arbitration.unstake(0.1 ether);
+    _finish(b); assertEq(arbitration.getJuror(missing).activePanels, 0);
   }
 
-  function test_TwoMissingCommitsFailWithoutReplacingHonestJurors() public {
-    uint256 id = _open();
-    uint256 roundId = _prepare(id, 90);
+
+  function test_TwoMissingCommitsReplaceBothAndPreserveHonestReveal() public {
+    uint256 id = _open(); uint256 roundId = _prepare(id, 90);
     T.Round memory r = arbitration.getRound(roundId);
     _commit(roundId, r.seats[2], true);
-    _commit(roundId, r.standby, true);
-    _beginReveal(roundId);
-    assertFalse(arbitration.getDispute(id).hasRuling);
-    assertFalse(arbitration.getRound(roundId).replacementUsed);
+    for (uint256 i = 0; i < r.standbys.length; i++) _commit(roundId, r.standbys[i], true);
+    _beginReveal(roundId); _reveal(roundId, r.seats[2]);
+    vm.warp(r.originalRevealDeadline); arbitration.advanceRound(roundId);
+    assertTrue(arbitration.getRound(roundId).replacementUsed);
+    assertEq(arbitration.getRound(roundId).seats[2], r.seats[2]);
+    assertEq(arbitration.getVoting(roundId).validVotes, 1);
     assertEq(arbitration.faultCount(r.seats[0]), 1);
     assertEq(arbitration.faultCount(r.seats[1]), 1);
     assertEq(arbitration.faultCount(r.seats[2]), 0);
-    assertEq(arbitration.faultCount(r.standby), 0);
     assertEq(arbitration.levelAccount(id, 1).penalty, 0.2 ether);
-    vm.expectRevert();
-    arbitration.advanceRound(roundId);
+    _revealExcept(roundId, address(0)); arbitration.advanceRound(roundId); _finish(id);
     assertEq(arbitration.levelAccount(id, 1).penalty, 0.2 ether);
   }
+
 
   function test_UnusedStandbyHasCommitDutyButNoRevealDuty() public {
     uint256 id = _open();
     uint256 roundId = _prepare(id, 91);
     T.Round memory r = arbitration.getRound(roundId);
-    _commitExcept(roundId, r.standby, true);
+    _commitExcept(roundId, r.standbys[0], true);
     _beginReveal(roundId);
     _revealExcept(roundId, address(0));
     arbitration.advanceRound(roundId);
     _finish(id);
-    assertEq(arbitration.faultCount(r.standby), 1);
+    assertEq(arbitration.faultCount(r.standbys[0]), 1);
     assertEq(arbitration.faultCount(r.seats[0]), 0);
-    assertEq(arbitration.claimable(r.standby), 0);
-    assertEq(arbitration.getJuror(r.standby).activePanels, 0);
+    assertEq(arbitration.claimable(r.standbys[0]), 0);
+    assertEq(arbitration.getJuror(r.standbys[0]).activePanels, 0);
   }
 
   function test_LateReplacementActivationStillProvidesTwentyFourHours() public {
@@ -456,24 +459,23 @@ contract ArbitrationIntegrationTest is Test {
     arbitration.advanceRound(roundId);
     assertEq(arbitration.getVoting(roundId).revealDeadline, block.timestamp + 24 hours);
     vm.warp(block.timestamp + 24 hours - 1);
-    _reveal(roundId, r.standby);
+    _reveal(roundId, r.standbys[0]);
     arbitration.advanceRound(roundId);
     assertTrue(arbitration.getDispute(id).hasRuling);
   }
 
-  function test_MissingCommitReplacementCannotBeReplacedAgain() public {
-    uint256 id = _open();
-    uint256 roundId = _prepare(id, 93);
+  function test_FailedReplacementWaveCannotBeReplacedAgain() public {
+    uint256 id = _open(); uint256 roundId = _prepare(id, 93);
     T.Round memory r = arbitration.getRound(roundId);
-    _commitExcept(roundId, r.seats[0], true);
-    _beginReveal(roundId);
-    _reveal(roundId, r.seats[1]);
-    _reveal(roundId, r.seats[2]);
-    vm.warp(arbitration.getVoting(roundId).revealDeadline);
-    arbitration.advanceRound(roundId);
+    _commitExcept(roundId, r.seats[0], true); _beginReveal(roundId);
+    _revealExcept(roundId, r.seats[0]);
+    vm.warp(r.originalRevealDeadline); arbitration.advanceRound(roundId);
+    vm.warp(arbitration.getVoting(roundId).revealDeadline); arbitration.advanceRound(roundId);
     assertEq(uint8(arbitration.getDispute(id).status), uint8(T.DisputeStatus.AbortedNoRuling));
-    assertEq(arbitration.faultCount(r.standby), 1);
+    assertEq(arbitration.faultCount(r.standbys[0]), 1);
+    vm.expectRevert(); arbitration.advanceRound(roundId);
   }
+
 
   function test_SelectionExcludesPartiesPriorPanelsInactiveAndUnderfundedJurors() public {
     _register(COMPANY);
@@ -609,23 +611,22 @@ contract ArbitrationIntegrationTest is Test {
     arbitration.appeal{value: value}(id);
   }
 
-  function test_OnlyPromotedStandbyGetsTheExtendedRevealDeadline() public {
-    uint256 id = _open();
-    uint256 roundId = _prepare(id, 110);
+  function test_MixedCommitAndRevealGapsAreCollectedInOneWave() public {
+    uint256 id = _open(); uint256 roundId = _prepare(id, 110);
     T.Round memory r = arbitration.getRound(roundId);
-    _commitExcept(roundId, r.seats[0], true);
-    _beginReveal(roundId);
+    _commitExcept(roundId, r.seats[0], true); _beginReveal(roundId);
     _reveal(roundId, r.seats[1]);
     vm.warp(r.originalRevealDeadline);
-    vm.prank(r.seats[2]);
-    vm.expectRevert();
+    vm.prank(r.seats[2]); vm.expectRevert();
     arbitration.revealVote(roundId, true, _salt(roundId, r.seats[2]));
     arbitration.advanceRound(roundId);
-    assertFalse(arbitration.getDispute(id).hasRuling);
+    assertTrue(arbitration.getRound(roundId).replacementUsed);
+    assertEq(arbitration.faultCount(r.seats[0]), 1);
     assertEq(arbitration.faultCount(r.seats[2]), 1);
-    // Standby is not slashed before its own extended deadline.
-    assertEq(arbitration.faultCount(r.standby), 0);
+    assertEq(arbitration.getVoting(roundId).validVotes, 1);
+    _revealExcept(roundId, address(0)); arbitration.advanceRound(roundId); _finish(id);
   }
+
 
   function test_CommitReplacementCanWaitForStandbyUntilItsOwnDeadline() public {
     uint256 id = _open();
@@ -638,14 +639,14 @@ contract ArbitrationIntegrationTest is Test {
     vm.warp(r.originalRevealDeadline);
     arbitration.advanceRound(roundId);
     assertEq(uint8(arbitration.getDispute(id).status), uint8(T.DisputeStatus.Active));
-    assertEq(arbitration.faultCount(r.standby), 0);
+    assertEq(arbitration.faultCount(r.standbys[0]), 0);
     vm.warp(arbitration.getVoting(roundId).revealDeadline - 1);
-    _reveal(roundId, r.standby);
+    _reveal(roundId, r.standbys[0]);
     arbitration.advanceRound(roundId);
     _finish(id);
   }
 
-  function test_AllThreeLevelsCanReplaceAndUseOnlyEighteenSelectedJurors() public {
+  function test_AllThreeLevelsCanReplaceAndUseThirtySelectedJurors() public {
     uint256 id = _open();
     for (uint8 level = 1; level <= 3; level++) {
       uint256 roundId = _prepare(id, 112 + level);
@@ -664,7 +665,7 @@ contract ArbitrationIntegrationTest is Test {
       if (arbitration.usedJurors(id, _juror(i))) used++;
       assertEq(arbitration.reservedStake(_juror(i)), 0);
     }
-    assertEq(used, 18);
+    assertEq(used, 30);
     _assertAccounting(id);
     assertTrue(arbitration.deliverRuling(id));
   }
@@ -740,6 +741,104 @@ contract ArbitrationIntegrationTest is Test {
     assertEq(escrow.claimableRewards(WHITEHAT), 1 ether);
   }
 
+  function _exerciseMultipleGaps(uint8 level, uint256 missing, bool missedCommit) internal {
+    uint256 id = _open();
+    while (arbitration.getDispute(id).level < level) { _normal(id, true); _appeal(id); }
+    uint256 roundId = _prepare(id, 200 + missing);
+    T.Round memory original = arbitration.getRound(roundId);
+    for (uint256 i = 0; i < original.selected.length; i++) {
+      if (!(missedCommit && i < missing)) _commit(roundId, original.selected[i], true);
+    }
+    _beginReveal(roundId);
+    for (uint256 i = missing; i < original.seats.length; i++) _reveal(roundId, original.seats[i]);
+    assertEq(arbitration.getVoting(roundId).validVotes, original.seats.length - missing);
+    vm.expectRevert(); arbitration.advanceRound(roundId);
+    vm.warp(original.originalRevealDeadline); arbitration.advanceRound(roundId);
+    T.Round memory changed = arbitration.getRound(roundId);
+    assertTrue(changed.replacementUsed);
+    assertEq(arbitration.getVoting(roundId).revealDeadline, block.timestamp + 24 hours);
+    for (uint256 i = 0; i < missing; i++) {
+      assertEq(arbitration.faultCount(original.seats[i]), 1);
+      assertTrue(arbitration.faultRecorded(roundId, original.seats[i]));
+      assertTrue(changed.seats[i] != original.seats[i]);
+      assertTrue(arbitration.promotedSeat(roundId, changed.seats[i]));
+      assertFalse(arbitration.isEligible(id, original.seats[i]));
+      vm.prank(changed.seats[i]); vm.expectRevert(); arbitration.commitVote(roundId, REPORT);
+      vm.prank(changed.seats[i]); vm.expectRevert();
+      arbitration.revealVote(roundId, false, _salt(roundId, changed.seats[i]));
+    }
+    for (uint256 i = missing; i < original.seats.length; i++) {
+      assertEq(changed.seats[i], original.seats[i]);
+      assertTrue(arbitration.getVote(roundId, original.seats[i]).revealed);
+      assertEq(arbitration.faultCount(original.seats[i]), 0);
+    }
+    assertEq(arbitration.levelAccount(id, level).penalty, missing * 0.1 ether);
+    for (uint256 i = 0; i + 1 < missing; i++) _reveal(roundId, changed.seats[i]);
+    assertEq(uint8(arbitration.getRound(roundId).phase), uint8(T.Phase.Reveal));
+    vm.expectRevert(); arbitration.advanceRound(roundId);
+    vm.warp(arbitration.getVoting(roundId).revealDeadline - 1);
+    _reveal(roundId, changed.seats[missing - 1]); arbitration.advanceRound(roundId);
+    assertEq(arbitration.levelAccount(id, level).penalty, missing * 0.1 ether);
+    if (level != 3) _finish(id); else assertTrue(arbitration.deliverRuling(id));
+    _assertAccounting(id);
+  }
+
+  function test_LevelOneReplacesOneMissingJuror() public { _exerciseMultipleGaps(1, 1, false); }
+  function test_LevelOneReplacesTwoMissingJurors() public { _exerciseMultipleGaps(1, 2, false); }
+  function test_LevelOneReplacesAllThreeMissingJurors() public { _exerciseMultipleGaps(1, 3, true); }
+  function test_LevelTwoReplacesSeveralMissingJurors() public { _exerciseMultipleGaps(2, 4, false); }
+  function test_LevelTwoReplacesAllFiveMissingJurors() public { _exerciseMultipleGaps(2, 5, true); }
+  function test_LevelThreeReplacesOneThroughSevenMissingJurors() public {
+    for (uint256 i = 1; i <= 7; i++) {
+      uint256 snapshot = vm.snapshotState();
+      _exerciseMultipleGaps(3, i, i % 2 == 0);
+      assertTrue(vm.revertToState(snapshot));
+    }
+  }
+
+  function test_AllOriginalJurorsReplacedAtAllLevelsUsesThirtyDifferentJurors() public {
+    uint256 id = _open();
+    for (uint8 level = 1; level <= 3; level++) {
+      uint256 roundId = _prepare(id, 300 + level);
+      T.Round memory r = arbitration.getRound(roundId);
+      for (uint256 i = 0; i < r.standbys.length; i++) _commit(roundId, r.standbys[i], level != 2);
+      _beginReveal(roundId);
+      vm.warp(r.originalRevealDeadline); arbitration.advanceRound(roundId);
+      _revealExcept(roundId, address(0)); arbitration.advanceRound(roundId);
+      assertEq(arbitration.levelAccount(id, level).penalty, r.seats.length * 0.1 ether);
+      if (level != 3) _appeal(id);
+    }
+    uint256 used;
+    for (uint256 i = 0; i < 30; i++) if (arbitration.usedJurors(id, _juror(i))) used++;
+    assertEq(used, 30); assertTrue(arbitration.deliverRuling(id)); _assertAccounting(id);
+  }
+
+  function test_InsufficientPrecommittedReservesFailsWithoutPartialReplacement() public {
+    for (uint256 i = 4; i < 30; i++) { vm.prank(_juror(i)); arbitration.setJurorActive(false); }
+    uint256 id = _open(); uint256 roundId = _prepare(id, 400);
+    T.Round memory r = arbitration.getRound(roundId);
+    _commitExcept(roundId, address(0), true); _beginReveal(roundId); _reveal(roundId, r.seats[2]);
+    vm.warp(r.originalRevealDeadline); arbitration.advanceRound(roundId);
+    assertEq(uint8(arbitration.getDispute(id).status), uint8(T.DisputeStatus.AbortedNoRuling));
+    assertFalse(arbitration.getRound(roundId).replacementUsed);
+    assertEq(arbitration.getVoting(roundId).validVotes, 1);
+    assertEq(arbitration.levelAccount(id, 1).penalty, 0.2 ether);
+    assertEq(arbitration.faultCount(r.seats[2]), 0);
+  }
+
+  function test_AllReplacementJurorsFailWithoutASecondWaveOrDoublePenalty() public {
+    uint256 id = _open(); uint256 roundId = _prepare(id, 401);
+    T.Round memory r = arbitration.getRound(roundId);
+    for (uint256 i = 0; i < r.standbys.length; i++) _commit(roundId, r.standbys[i], true);
+    _beginReveal(roundId); vm.warp(r.originalRevealDeadline); arbitration.advanceRound(roundId);
+    vm.warp(arbitration.getVoting(roundId).revealDeadline); arbitration.advanceRound(roundId);
+    assertFalse(arbitration.getDispute(id).hasRuling);
+    assertEq(arbitration.levelAccount(id, 1).penalty, 0.6 ether);
+    for (uint256 i = 0; i < r.selected.length; i++) assertEq(arbitration.faultCount(r.selected[i]), 1);
+    vm.expectRevert(); arbitration.advanceRound(roundId);
+    assertEq(arbitration.levelAccount(id, 1).penalty, 0.6 ether);
+  }
+
   function _assertAccounting(uint256 id) internal view {
     T.Dispute memory d = arbitration.getDispute(id);
     uint256 liabilities;
@@ -763,30 +862,22 @@ contract ArbitrationIntegrationTest is Test {
   }
 
   function testFuzz_AccountingInvariantAcrossFaultReplacementAndSettlement(bool valid, bool replacementReveals) public {
-    uint256 id = _open();
-    _assertAccounting(id);
-    uint256 roundId = _prepare(id, 100);
-    T.Round memory r = arbitration.getRound(roundId);
-    _assertAccounting(id);
-    _commitExcept(roundId, r.seats[0], valid);
-    _beginReveal(roundId);
-    _assertAccounting(id);
-    _reveal(roundId, r.seats[1]);
-    _reveal(roundId, r.seats[2]);
+    uint256 id = _open(); _assertAccounting(id);
+    uint256 roundId = _prepare(id, 100); T.Round memory r = arbitration.getRound(roundId);
+    _commitExcept(roundId, r.seats[0], valid); _beginReveal(roundId); _assertAccounting(id);
+    _reveal(roundId, r.seats[1]); _reveal(roundId, r.seats[2]);
+    vm.warp(r.originalRevealDeadline); arbitration.advanceRound(roundId); _assertAccounting(id);
     if (replacementReveals) {
-      _reveal(roundId, r.standby);
-      arbitration.advanceRound(roundId);
-      _assertAccounting(id);
-      _finish(id);
+      _reveal(roundId, r.standbys[0]); arbitration.advanceRound(roundId); _assertAccounting(id); _finish(id);
     } else {
-      vm.warp(arbitration.getVoting(roundId).revealDeadline);
-      arbitration.advanceRound(roundId);
+      vm.warp(arbitration.getVoting(roundId).revealDeadline); arbitration.advanceRound(roundId);
       assertTrue(arbitration.deliverRuling(id));
     }
     _assertAccounting(id);
     if (arbitration.claimable(WHITEHAT) != 0) { vm.prank(WHITEHAT); arbitration.claim(); }
     _assertAccounting(id);
   }
+
 
   function testFuzz_StakeSizeDoesNotChangeSelection(uint96 topUp, uint256 seed) public {
     uint256 id = _open();

@@ -6,7 +6,7 @@ import {ArbitrationTypes as T} from "./shared/ArbitrationTypes.sol";
 import {ISubmissions} from "./interfaces/ISubmissions.sol";
 import {IArbitrationAbortReceiver} from "./interfaces/IArbitrationAbortReceiver.sol";
 
-/// @notice Three levels, one precommitted standby per level, bounded administrative fallback.
+/// @notice Three levels, one precommitted replacement wave per level, bounded administrative fallback.
 contract Arbitration is ArbitrationAccounting {
   uint64 public constant REPLACEMENT_EXTENSION = 24 hours;
   uint256 private nextDisputeId = 1;
@@ -19,9 +19,10 @@ contract Arbitration is ArbitrationAccounting {
   mapping(uint256 => mapping(address => bool)) public evidenceAcknowledged;
   mapping(uint256 => mapping(address => bytes32)) public encryptionKeyHash;
   mapping(uint256 => mapping(address => bool)) public activeSeat;
+  mapping(uint256 => mapping(address => bool)) public promotedSeat;
 
   event PanelRequested(uint256 indexed disputeId, uint256 indexed roundId, uint256 requestId, bytes32 candidatesHash);
-  event PanelSelected(uint256 indexed disputeId, uint256 indexed roundId, address[] seats, address standby);
+  event PanelSelected(uint256 indexed disputeId, uint256 indexed roundId, address[] seats, address[] standbys);
   event EvidenceAnchored(uint256 indexed roundId, bytes32 evidenceHash);
   event JurorReplaced(uint256 indexed roundId, address indexed removed, address indexed replacement, uint64 revealDeadline);
   event ProvisionalRuling(uint256 indexed disputeId, uint256 indexed roundId, bool valid, uint64 appealDeadline);
@@ -129,7 +130,7 @@ contract Arbitration is ArbitrationAccounting {
     require(r.phase == T.Phase.Selecting && r.entropyReady, WrongPhase());
     require(block.timestamp < r.deadline, DeadlineExpired());
     uint256 size = uint256(r.level) * 2 + 1;
-    uint256 count = r.candidates.length > size ? size + 1 : size;
+    uint256 count = r.candidates.length > size * 2 ? size * 2 : r.candidates.length;
     address[] memory pool = r.candidates;
     uint256 nonce;
     for (uint256 i = 0; i < count; i++) {
@@ -147,12 +148,12 @@ contract Arbitration is ArbitrationAccounting {
       if (i < size) {
         r.seats.push(juror);
         activeSeat[roundId][juror] = true;
-      } else r.standby = juror;
+      } else r.standbys.push(juror);
     }
     for (uint256 i = count; i < pool.length; i++) _release(r.disputeId, pool[i]);
     r.phase = T.Phase.Evidence;
     r.deadline = uint64(block.timestamp) + policy.evidencePeriod;
-    emit PanelSelected(r.disputeId, roundId, r.seats, r.standby);
+    emit PanelSelected(r.disputeId, roundId, r.seats, r.standbys);
   }
 
   /// @notice Hash of the committed report package and encrypted panel delivery manifest.
@@ -204,7 +205,6 @@ contract Arbitration is ArbitrationAccounting {
         address juror = r.selected[i];
         if (votes[roundId][juror].commitment == bytes32(0)) _fault(r.disputeId, roundId, r.level, juror, true);
       }
-      if (!_replaceMissing(roundId, true)) { _failRound(roundId); return; }
       r.phase = T.Phase.Reveal;
       r.deadline = r.originalRevealDeadline;
       return;
@@ -213,42 +213,43 @@ contract Arbitration is ArbitrationAccounting {
     uint256 count = voting[roundId].validVotes + voting[roundId].invalidVotes;
     if (count == r.seats.length) { _rule(roundId); return; }
     require(block.timestamp >= r.deadline, DeadlineNotReached());
-    bool missedDeadline;
     for (uint256 i = 0; i < r.seats.length; i++) {
       address juror = r.seats[i];
-      bool due = juror != r.standby || block.timestamp >= voting[roundId].revealDeadline;
-      if (!votes[roundId][juror].revealed && due) {
-        missedDeadline = true;
+      // A missed commit was already recorded. Never double-charge it as a missed reveal.
+      if (!votes[roundId][juror].revealed && !faultRecorded[roundId][juror]) {
         _fault(r.disputeId, roundId, r.level, juror, false);
       }
     }
-    if (r.replacementUsed && !missedDeadline) {
-      r.deadline = voting[roundId].revealDeadline;
-      return;
-    }
-    if (!_replaceMissing(roundId, false)) { _failRound(roundId); return; }
+    if (r.replacementUsed || !_replaceMissing(roundId)) { _failRound(roundId); return; }
     r.deadline = voting[roundId].revealDeadline;
-    // This extension is set once. Even a late activation gives the standby a full day.
   }
 
-  function _replaceMissing(uint256 roundId, bool commitPhase) private returns (bool) {
+  /// @dev One simultaneous wave after the original reveal deadline collects BOTH types of gaps.
+  /// Every reserve committed before any reveal; promotion order is fixed by the random draw.
+  function _replaceMissing(uint256 roundId) private returns (bool) {
     T.Round storage r = rounds[roundId];
     uint256 missing;
-    uint256 seat;
-    for (uint256 i = 0; i < r.seats.length; i++) {
-      Vote storage vote = votes[roundId][r.seats[i]];
-      if (commitPhase ? vote.commitment == bytes32(0) : !vote.revealed) { missing++; seat = i; }
+    uint256 ready;
+    for (uint256 i = 0; i < r.seats.length; i++) if (!votes[roundId][r.seats[i]].revealed) missing++;
+    for (uint256 i = 0; i < r.standbys.length; i++) {
+      if (votes[roundId][r.standbys[i]].commitment != bytes32(0)) ready++;
     }
-    if (missing == 0) return true;
-    if (missing != 1 || r.replacementUsed || r.standby == address(0) || votes[roundId][r.standby].commitment == bytes32(0)) return false;
-    address removed = r.seats[seat];
-    activeSeat[roundId][removed] = false;
-    r.seats[seat] = r.standby;
-    activeSeat[roundId][r.standby] = true;
+    if (ready < missing) return false;
     r.replacementUsed = true;
-    uint64 base = block.timestamp > r.originalRevealDeadline ? uint64(block.timestamp) : r.originalRevealDeadline;
-    voting[roundId].revealDeadline = base + REPLACEMENT_EXTENSION;
-    emit JurorReplaced(roundId, removed, r.standby, voting[roundId].revealDeadline);
+    uint64 deadline = uint64(block.timestamp) + REPLACEMENT_EXTENSION;
+    voting[roundId].revealDeadline = deadline;
+    uint256 cursor;
+    for (uint256 i = 0; i < r.seats.length; i++) {
+      address removed = r.seats[i];
+      if (votes[roundId][removed].revealed) continue;
+      while (votes[roundId][r.standbys[cursor]].commitment == bytes32(0)) cursor++;
+      address replacement = r.standbys[cursor++];
+      activeSeat[roundId][removed] = false;
+      r.seats[i] = replacement;
+      activeSeat[roundId][replacement] = true;
+      promotedSeat[roundId][replacement] = true;
+      emit JurorReplaced(roundId, removed, replacement, deadline);
+    }
     return true;
   }
 
@@ -312,7 +313,7 @@ contract Arbitration is ArbitrationAccounting {
       for (uint256 i = 0; i < r.selected.length; i++) {
         address juror = r.selected[i];
         uint256 fee = votes[roundId][juror].revealed ? policy.jurorFee : 0;
-        if (juror == r.standby && votes[roundId][juror].commitment != bytes32(0) && !faultRecorded[roundId][juror]) fee += policy.standbyFee;
+        if (i >= uint256(r.level) * 2 + 1 && votes[roundId][juror].commitment != bytes32(0) && !faultRecorded[roundId][juror]) fee += policy.standbyFee;
         fees += fee;
         claimable[juror] += fee;
         _release(disputeId, juror);
@@ -346,7 +347,7 @@ contract Arbitration is ArbitrationAccounting {
     if (rounds[roundId].phase != T.Phase.None) {
       require(rounds[roundId].phase == T.Phase.Reveal, WrongPhase());
       require(activeSeat[roundId][juror], JurorNotOnPanel());
-      if (juror != rounds[roundId].standby) require(block.timestamp < rounds[roundId].originalRevealDeadline, NotRevealPeriod());
+      if (!promotedSeat[roundId][juror]) require(block.timestamp < rounds[roundId].originalRevealDeadline, NotRevealPeriod());
     }
   }
 

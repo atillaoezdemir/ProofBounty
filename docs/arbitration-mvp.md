@@ -76,11 +76,11 @@ Level 1 fees are sponsored separately by submissionId, before requestPanel. A fu
 be monopolized by a zero/dust deposit: a different sponsor must supply at least the existing budget
 and the Level 1 fee; the previous unconsumed sponsor gets a pull refund. The sponsor may withdraw
 unused funding. A missing fee budget cannot freeze the case: the selection deadline leads to fallback.
-Appeals carry exactly levelFee(nextLevel) + appealBond. levelFee reserves n * jurorFee + standbyFee,
+Appeals carry exactly levelFee(nextLevel) + appealBond. levelFee reserves n * (jurorFee + standbyFee),
 even if there is no standby; unused budget is refunded to its sponsor at finality.
 
 A juror who completes a valid active reveal earns jurorFee, regardless of vote direction or panel
-outcome. A standby that commits and incurs no participation fault earns standbyFee; if promoted and
+outcome. Each standby that commits and incurs no participation fault earns standbyFee; if promoted and
 successfully revealed it additionally earns jurorFee. A faulty participant earns no completion fee. An unused standby hash is not proven to have a valid
 opening until activation; the standby service fee is therefore not a proof of substantive review.
 Fees are allocated at finality. Their rates and budget funders remain deployment-policy questions.
@@ -101,7 +101,7 @@ dispute.accounted prevents them from being counted or paid twice.
 ## Selection and evidence
 
 The initial pool target is 30, not a registration prerequisite or hard cap. Each level needs only
-3, 5 or 7 eligible active seats. One additional standby is selected if available. A juror must be
+3, 5 or 7 eligible active seats. Up to n additional standbys are selected if available. A juror must be
 registered, active, not temporarily suspended, have sufficient stake/free collateral and a 32-byte
 registered key, not be either party and never have been selected earlier in the case. General
 real-world conflicts and Sybil identities are not discoverable from addresses alone.
@@ -109,7 +109,7 @@ real-world conflicts and Sybil identities are not discoverable from addresses al
 requestPanel freezes the full eligible candidate list and reserves each candidate's collateral BEFORE
 requesting randomness. This temporarily consumes capacity in other disputes. On selection,
 nonselected reservations are released. On selection failure, all candidates are released. All selected
-addresses, including an unused standby, enter usedJurors permanently for that dispute.
+addresses, including unused standbys, enter usedJurors permanently for that dispute.
 Eligibility and key hashes are snapshots: a later key change, suspension or voluntary inactivity
 cannot rewrite the entropy-dependent candidate set. Clients must retain the snapshotted public keys
 and verify them against encryptionKeyHash. Activation of the preselected standby in its own round
@@ -139,33 +139,42 @@ Commit and reveal are separate explicit phases. Selected active jurors AND the s
 before commitDeadline. No active reveal is accepted until advanceRound closes the commit phase.
 The standby cannot reveal while inactive. Hashes are immutable and use fresh secret salts in real use.
 
-There is at most ONE replacement per level, using only that round's precommitted standby:
+There is at most ONE simultaneous replacement wave per level, with capacity up to the number of
+active seats (3, 5 or 7). Uniform selection draws active seats and an ordered reserve cohort together;
+EVERY selected reserve commits before any original reveal. A reserve that missed commit is penalized
+once and cannot be promoted. Promotion takes the first ready reserves in the previously random order,
+never a choice by a party, caller, revealed vote or a fresh randomness request.
 
-1. At commit expiry, record one fault per missing commitment, including a noncommitting standby.
-2. If exactly one active seat missed commit and the standby committed, promote it before revealing.
-3. If all active seats committed, reveal normally; a missing standby commit does not cancel them.
-4. At reveal expiry, preserve every valid active vote and penalize only missing active reveals.
-5. If exactly one seat is missing, the replacement is unused and standby committed, promote it.
-6. Otherwise apply fallback. There is no fresh recruitment after reveals and no whole-panel retry.
+1. At commit expiry, record one fault per missing commitment, including reserves. Do not promote yet.
+2. Original jurors with commitments reveal normally; preserve their commitments and valid reveals.
+3. At the original reveal deadline, identify ALL unfilled original seats: missing commits AND missing
+   reveals. The former already have a fault; charge only newly missed reveals.
+4. If there are enough precommitted reserves, promote a distinct reserve into every missing seat in
+   one transaction. Otherwise apply fallback without silently performing a partial replacement.
+5. Every promoted juror has 24 hours from activation to reveal the vote committed before any reveal.
+   Original jurors keep their original deadline; they cannot submit late votes after replacement.
+6. Existing valid reveals stay counted. Only once ALL active seats have valid votes may majority rule.
+7. At the replacement deadline, penalize every promoted juror still missing its reveal, once each,
+   then use fallback. There is no second wave, new reserve draw or reset of the extension.
 
-Original seats keep their original reveal deadline. Only the promoted standby receives the extension.
-Its deadline is max(originalRevealDeadline, activationTime) + 24 hours: timely reveal replacement gets
-24 hours, commit replacement gets the original reveal window plus 24 hours, and late activation cannot
-consume its full day. A single promotion sets that extension once; repeated calls cannot reset it.
-advanceRound can be called at the original deadline to assess other seats while waiting for the standby.
-A juror that never committed is not charged again for failing to reveal. A failed replacement is not
-replaced a second time. Honest participants are never removed or slashed just because another fails.
+Commit omissions are detected promptly, but their replacements wait until the original reveal deadline.
+This deliberately adds latency so mixed commit/reveal omissions can share one bounded wave. Promoting
+immediately at commit expiry would either consume the only wave before later reveal failures are known,
+or require a second wave. Recruiting after reveals without prior commitments would expose votes to
+copying. These alternatives are not the chosen MVP. A late keeper still gives each reserve a full day;
+users/keepers must submit the progression transaction, as with every other deadline transition.
 
 A standby sees public reveals after its prior commitment, but cannot change that committed vote.
 It can still strategically withhold; neither anonymity nor complete bribery resistance is claimed.
-If all active seats have valid reveals, their odd-sized majority gives VALID or INVALID. Standby votes
-never enlarge the majority threshold. Early completion is allowed once all active seats have revealed.
+If all active seats have valid reveals, their odd-sized majority gives VALID or INVALID. Reserve
+votes never enlarge the panel threshold. Early completion is allowed when all original seats reveal.
 
-Capacity with one standby is 4 + 6 + 8 = 18 distinct selected jurors across all levels, including all
-possible replacements; no replacement draws additional names. Without standbys, the active total is
-15. Thirty registered addresses therefore leave 12 potential spares under ideal eligibility, but are
-not a guarantee against exclusions, concurrent reservations, lack of funding or unavailable keys.
-Two failed seats in the same level exceed the MVP replacement capacity and trigger fallback.
+Capacity with full precommitted reserve cohorts is 6 + 10 + 14 = 30 distinct selected jurors across
+all levels. All-original-seat replacement also fits these same cohorts. Full reserves consume this
+capacity even when no replacement occurs: reserving, committing and learning evidence are real duties.
+Thirty registrations do not guarantee eligibility; exclusions, keys, suspensions, concurrent reservations
+and stake shortfalls can leave too few people. The pool can grow. With fewer available standbys a
+normal panel still forms, but its replacement capacity is reduced; shortages cause bounded fallback.
 
 ## Appeals, fallback and settlement
 
@@ -174,8 +183,7 @@ by it may appeal. Level 2 uses 5 new active seats and Level 3 uses 7. Earlier vo
 records remain stored. Level 3 is immediately final; it has no further appeal. Bounty reward rights
 are not established during an appeal window or an active appeal.
 
-Selection, funding and evidence timeouts, an unavailable provider, an absent standby, multiple missing
-active seats or an exhausted replacement all terminate the failing level:
+Selection, funding and evidence timeouts, an unavailable provider, insufficient committed reserves or an exhausted replacement wave all terminate the failing level:
 
 - No previous valid ruling (Level 1): AbortedNoRuling (the ABORTED_NO_RULING administrative state). No INVALID ruling/event is fabricated.
 - Failed Level 2: finalize the last valid Level 1 ruling.
@@ -210,7 +218,7 @@ Other accepted limits:
   and faults do not make that strategy economically impossible. Testnet ETH does not prove deterrence.
 - Candidate scanning/reservation is linear in registered pool size, suitable for the small demo pool;
   unrestricted registry growth can make requestPanel impractical. Timeout still refunds case funds.
-- Up to 18 selected people can learn a report; learned plaintext cannot be revoked on appeal.
+- Up to 30 selected people can learn a report; learned plaintext cannot be revoked on appeal.
 - The relay, key derivation and delivery signer retain the upstream documented trust/availability limits.
 - Production testnet addresses, subscription funding, confirmations, callback gas and live VRF behavior
   have not been verified by the local coordinator-stub tests.
@@ -231,7 +239,7 @@ missing commits/reveals, minority protection, per-level compensation, independen
 suspension, access control, entropy replay, callback retry and accounting conservation after faults.
 The frontend messaging UI is retained; an Arbitration juror/appeal dashboard is not implemented here.
 
-## Local verification on 2026-12-13
+## Original integration verification on 2026-12-13 (historical)
 
 | Check | Result |
 | --- | --- |
@@ -250,3 +258,14 @@ npm audit warnings and Vite chunk-size warning were not treated as an Arbitratio
 An intermediate concurrent-case test incorrectly committed after its deadline; the corrected concurrent
 schedule now passes. No final test failure remains. Live testnet/VRF, real encrypted PoC delivery and
 an independent security audit have not been performed. These local results do not assert otherwise.
+
+## Multiple replacement follow-up
+
+D-53 supersedes the former single-reserve bound and 18-person capacity assumption. Round.standbys is
+now an array and PanelSelected emits address[] standbys; promotedSeat identifies actual replacements.
+No Submissions or Escrow business rule was changed by this follow-up. Fee prefunding reserves up to
+n standby fees and refunds unused amounts; fee rates and compensation percentages remain open.
+
+
+Current validation: 140 root tests (137 Solidity, 3 node:test), root TypeScript and the
+isolated arbitration demo pass. The updated runtime is 23,051 bytes.

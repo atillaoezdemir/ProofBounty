@@ -54,7 +54,7 @@ library ArbitrationTypes {
     address[] candidates;
     address[] selected;
     address[] seats;
-    address standby;
+    address[] standbys;
     bool replacementUsed;
     uint256 feeBudget;
     address feeSponsor;

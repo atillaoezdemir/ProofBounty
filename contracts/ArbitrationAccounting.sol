@@ -128,7 +128,7 @@ abstract contract ArbitrationAccounting is ArbitrationVoting {
 
   function levelFee(uint8 level) public view returns (uint256) {
     require(level >= 1 && level <= 3, InvalidPolicy());
-    return (uint256(level) * 2 + 1) * policy.jurorFee + policy.standbyFee;
+    return (uint256(level) * 2 + 1) * (policy.jurorFee + policy.standbyFee);
   }
 
   function claim() external {
