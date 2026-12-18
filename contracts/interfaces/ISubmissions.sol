@@ -24,6 +24,7 @@ interface ISubmissions {
     bytes32 conversationHash; // latest anchored message hash
   }
 
+  event BountyAccepted(uint256 indexed bountyId, address indexed whitehat, uint256 bond);
   event Committed(
     uint256 indexed submissionId,
     uint256 indexed bountyId,
@@ -40,11 +41,17 @@ interface ISubmissions {
 
   // Whitehat
 
-  /// @notice Commits a report. msg.value must equal the submission bond.
+  /// @notice Accepts a bounty task by locking 1% of the reward as the submission bond.
+  /// Emits BountyAccepted so the dApp can send the initial message to the company.
+  function acceptBounty(uint256 bountyId) external payable;
+
+  function acceptedBondOf(uint256 bountyId, address whitehat) external view returns (uint256);
+
+  /// @notice Commits a report using the bond locked via acceptBounty.
   function commit(
     uint256 bountyId,
     bytes32 commitment
-  ) external payable returns (uint256 submissionId);
+  ) external returns (uint256 submissionId);
 
   /// @notice Starts the head report's decision window using a signed ciphertext delivery receipt.
   function markRevealed(

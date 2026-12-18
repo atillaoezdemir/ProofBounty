@@ -31,9 +31,15 @@ contract Submissions is ISubmissions {
   mapping(uint256 submissionId => uint256 nextId) private nextInQueue;
   mapping(uint256 submissionId => uint256 bond) private submissionBonds;
   mapping(uint256 submissionId => uint256 bond) private rejectionBonds;
+  mapping(uint256 bountyId => mapping(address whitehat => uint256 bond)) private acceptedBonds;
   mapping(address account => uint256 amount) public claimableBonds;
 
+  uint256 public constant ACCEPTANCE_BOND_DIVISOR = 100; // 1% of reward
+
   error BountyNotOpen();
+  error AlreadyAccepted();
+  error BountyNotAccepted();
+  error ZeroBond();
   error IncorrectBond();
   error EmptyHash();
   error UnknownSubmission();
@@ -65,13 +71,35 @@ contract Submissions is ISubmissions {
     deliverySigner = deliverySigner_;
   }
 
-  function commit(uint256 bountyId, bytes32 commitment) external payable nonReentrant returns (uint256) {
+  function acceptBounty(uint256 bountyId) external payable nonReentrant {
     IBountyEscrow.Bounty memory bounty = escrow.getBounty(bountyId);
     Queue storage queue = queues[bountyId];
     require(bounty.open && !queue.paid, BountyNotOpen());
     require(bounty.company != deliverySigner, InvalidDeliverySigner());
-    require(msg.value == bounty.params.submissionBond, IncorrectBond());
+    require(acceptedBonds[bountyId][msg.sender] == 0, AlreadyAccepted());
+
+    uint256 requiredBond = bounty.params.reward / ACCEPTANCE_BOND_DIVISOR;
+    require(requiredBond != 0, ZeroBond());
+    require(msg.value == requiredBond, IncorrectBond());
+
+    acceptedBonds[bountyId][msg.sender] = msg.value;
+    emit BountyAccepted(bountyId, msg.sender, msg.value);
+  }
+
+  function acceptedBondOf(uint256 bountyId, address whitehat) external view returns (uint256) {
+    return acceptedBonds[bountyId][whitehat];
+  }
+
+  function commit(uint256 bountyId, bytes32 commitment) external nonReentrant returns (uint256) {
+    IBountyEscrow.Bounty memory bounty = escrow.getBounty(bountyId);
+    Queue storage queue = queues[bountyId];
+    require(bounty.open && !queue.paid, BountyNotOpen());
+    require(bounty.company != deliverySigner, InvalidDeliverySigner());
     require(commitment != bytes32(0), EmptyHash());
+
+    uint256 bond = acceptedBonds[bountyId][msg.sender];
+    require(bond != 0, BountyNotAccepted());
+    delete acceptedBonds[bountyId][msg.sender];
 
     uint256 submissionId = nextSubmissionId++;
     Submission storage submission = submissions[submissionId];
@@ -79,7 +107,7 @@ contract Submissions is ISubmissions {
     submission.whitehat = msg.sender;
     submission.status = Status.Submitted;
     submission.commitment = commitment;
-    submissionBonds[submissionId] = msg.value;
+    submissionBonds[submissionId] = bond;
 
     uint256 previousTail = queue.tail;
     queue.tail = submissionId;

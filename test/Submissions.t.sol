@@ -84,7 +84,7 @@ contract SubmissionsArbitrationMock {
 
 contract SubmissionsTest is Test {
   uint256 private constant BOUNTY_ID = 7;
-  uint256 private constant SUBMISSION_BOND = 0.1 ether;
+  uint256 private constant SUBMISSION_BOND = 0.01 ether; // 1% of 1 ether reward
   uint256 private constant REJECTION_BOND = 0.2 ether;
   uint256 private constant DISPUTE_BOND = 0.3 ether;
   uint64 private constant REVEAL_PERIOD = 2 days;
@@ -128,12 +128,28 @@ contract SubmissionsTest is Test {
   function test_CommitRequiresOpenFundedBountyAndExactBond() public {
     vm.prank(WHITEHAT);
     vm.expectRevert(Submissions.IncorrectBond.selector);
-    submissions.commit{value: SUBMISSION_BOND - 1}(BOUNTY_ID, REPORT_HASH);
+    submissions.acceptBounty{value: SUBMISSION_BOND - 1}(BOUNTY_ID);
+
+    vm.prank(WHITEHAT);
+    vm.expectRevert(Submissions.BountyNotAccepted.selector);
+    submissions.commit(BOUNTY_ID, REPORT_HASH);
+
+    vm.prank(WHITEHAT);
+    submissions.acceptBounty{value: SUBMISSION_BOND}(BOUNTY_ID);
+    assertEq(submissions.acceptedBondOf(BOUNTY_ID, WHITEHAT), SUBMISSION_BOND);
+
+    vm.prank(WHITEHAT);
+    vm.expectRevert(Submissions.AlreadyAccepted.selector);
+    submissions.acceptBounty{value: SUBMISSION_BOND}(BOUNTY_ID);
 
     _setBounty(false);
+    vm.prank(OTHER);
+    vm.expectRevert(Submissions.BountyNotOpen.selector);
+    submissions.acceptBounty{value: SUBMISSION_BOND}(BOUNTY_ID);
+
     vm.prank(WHITEHAT);
     vm.expectRevert(Submissions.BountyNotOpen.selector);
-    submissions.commit{value: SUBMISSION_BOND}(BOUNTY_ID, REPORT_HASH);
+    submissions.commit(BOUNTY_ID, REPORT_HASH);
   }
 
   function test_OnlyHeadCanRevealAndDecisionWindowStartsAtReceiptRegistration() public {
@@ -350,7 +366,9 @@ contract SubmissionsTest is Test {
   function _commit(address whitehat) private returns (uint256) {
     bytes32 commitment = Commitments.report(REPORT_HASH, SALT, whitehat);
     vm.prank(whitehat);
-    return submissions.commit{value: SUBMISSION_BOND}(BOUNTY_ID, commitment);
+    submissions.acceptBounty{value: SUBMISSION_BOND}(BOUNTY_ID);
+    vm.prank(whitehat);
+    return submissions.commit(BOUNTY_ID, commitment);
   }
 
   function _reveal(uint256 id, address whitehat) private {
