@@ -8,7 +8,8 @@ questions together once the team has agreed on the policy and cross-contract int
 
 | Trigger | Who can call | Result |
 | --- | --- | --- |
-| Commit the hash of the complete report package and post the submission bond | Whitehat | Enter the bounty's queue in on-chain transaction order. The first entry becomes the head immediately. |
+| Accept the bounty and lock 1% of the reward as the submission bond | Whitehat | Allow messages to the Company and one commit. An unused bond can be reclaimed via reclaimAcceptanceBond and claimBonds once the bounty is closed or paid. |
+| Commit the hash of the complete report package using the locked bond | Whitehat | Enter the bounty's queue in on-chain transaction order. The first entry becomes the head immediately. |
 | Open the reveal window on entry to the head | Submissions contract | Give the head the full listing-defined reveal period. Other entries have no active deadline. |
 | Register signed proof of encrypted delivery during the reveal window | Head Whitehat | Anchor the delivery, then start the listing-defined company decision period. |
 | Accept during the decision period | Company | Settle the one reward to the head and close the bounty. Any waiting Whitehat can recover their submission bond via finalize and claimBonds. |

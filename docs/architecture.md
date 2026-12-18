@@ -122,8 +122,10 @@ automatically. Who is paid when several reports are waiting is open.
 A *bond* is a deposit that a party loses if it turns out to be wrong, and gets back otherwise. It
 makes bad-faith actions cost money.
 
-- **Submission bond:** a small bond paid by the whitehat with each submission; lost if the report is
-  invalid. This is the spam protection.
+- **Submission bond:** 1% of the reward, locked by the whitehat when accepting a bounty. Acceptance
+  comes before the first message to the company and before each commit. The commit uses the bond; it
+  is lost if the report is invalid. A bond that was never used for a commit can be reclaimed once
+  the bounty is closed or paid. This is the spam protection.
 - **Rejection bond:** rejecting a report requires the company to post a bond and a reason.
 - **Dispute bond:** disputing a rejection requires the whitehat to post a bond.
 - In a dispute, both bonds move to the arbitration contract. The losing side loses its bond; the
@@ -169,6 +171,7 @@ Known gaps in these ideas are listed in [open-questions.md](open-questions.md).
 - Target version hash(es)
 - Known-issues hash
 - Escrowed funds
+- Bounty acceptances: whitehat address and locked bond
 - Report commitments with timestamps
 - Submission state: submitted / revealed / accepted / rejected / disputed / paid
 - Rejection reasons (as hash)
@@ -206,17 +209,19 @@ Known gaps in these ideas are listed in [open-questions.md](open-questions.md).
 ## 7. Submission lifecycle
 
 1. The company posts a bounty and locks the reward.
-2. The whitehat commits the report hash and pays the submission bond.
-3. The whitehat delivers the encrypted report off-chain and marks it as revealed on-chain.
-4. **Decision period** (e.g. 14 days):
+2. The whitehat accepts the bounty and locks the submission bond (1% of the reward). The dApp then
+   sends the first message to the company.
+3. The whitehat commits the report hash, which uses the locked bond.
+4. The whitehat delivers the encrypted report off-chain and marks it as revealed on-chain.
+5. **Decision period** (e.g. 14 days):
    - **accept** → payout (exact timing is open);
    - **reject** → the company posts a bond and a reason;
    - **silence** → automatic payout (Section 4.6).
-5. **Appeal period** (e.g. 7 days): the whitehat may dispute, posting a bond.
-6. **Arbitration** (Section 8).
-7. The contract executes the ruling; the loser forfeits its bond.
+6. **Appeal period** (e.g. 7 days): the whitehat may dispute, posting a bond.
+7. **Arbitration** (Section 8).
+8. The contract executes the ruling; the loser forfeits its bond.
 
-Durations and bond amounts are examples; the concrete values are open.
+Durations are examples; their concrete values and the rejection and dispute bond amounts are open.
 
 ```
             commit            reveal             accept

@@ -29,7 +29,8 @@ rationale of "—" means the team has not written one down yet.
 | --- | --- | --- | --- |
 | D-06 | 2026-11-15 | Role names are **Company**, **Whitehat**, **Juror**, and **Platform contracts**, used consistently in docs and code. | Consistent vocabulary across four people and several AI tools. |
 | D-07 | 2026-11-15 | ProofBounty's own contracts are always called "the platform contracts". | One fixed name for the contracts in docs and code. |
-| D-08 | 2026-11-15 | Spam is prevented by a small submission bond that is lost if the report is invalid. The company does its own report screening. | Makes spam cost money without adding a screening party. |
+| D-08 | 2026-11-15 | Spam is prevented by a small submission bond that is lost if the report is invalid. The company does its own report screening. **Superseded by D-54.** | Makes spam cost money without adding a screening party. |
+| D-54 | 2026-12-18 | Supersedes D-08: a whitehat accepts a bounty on-chain before messaging the company or committing a report, and locks 1% of the reward as the submission bond. The commit uses this bond; it is lost if the report is invalid. A bond that was never used for a commit can be reclaimed once the bounty is closed or paid. The company does its own report screening. | Unsolicited messages also cost the company time, so the bond is locked before the first message. A fixed share scales the bond with the reward. |
 
 ## Core mechanisms
 
@@ -65,7 +66,8 @@ evaluation (see open-questions.md).
 
 | ID | Date | Decision | Rationale |
 | --- | --- | --- | --- |
-| D-23 | 2026-11-15 | Submission lifecycle: post + lock → commit (+ bond) → off-chain delivery + reveal → decision period (accept / reject / silence = auto-payout) → appeal period → arbitration → ruling executed, loser forfeits bond. | Information cannot be taken back, but money can be held: escrow + timeouts + bonds solve the fair exchange problem. |
+| D-23 | 2026-11-15 | Submission lifecycle: post + lock → commit (+ bond) → off-chain delivery + reveal → decision period (accept / reject / silence = auto-payout) → appeal period → arbitration → ruling executed, loser forfeits bond. **Superseded by D-55.** | Information cannot be taken back, but money can be held: escrow + timeouts + bonds solve the fair exchange problem. |
+| D-55 | 2026-12-18 | Supersedes D-23: submission lifecycle: post + lock → acceptance (+ bond, D-54) → first message → commit → off-chain delivery + reveal → decision period (accept / reject / silence = auto-payout) → appeal period → arbitration → ruling executed, loser forfeits bond. | Same as D-23; the earlier bond also covers messaging. |
 | D-24 | 2026-11-15 | The arbitration system is built and tested as part of this project — not a mock, not an external service. Initial design inspired by Kleros and the UMA Optimistic Oracle. | It is the oracle for "is this vulnerability valid?" and the core of replacing the central authority. |
 | D-25 | 2026-11-15 | Jurors register and stake tokens. A small odd-numbered panel is drawn per dispute, weighted by stake. | Odd size avoids ties; stake gives jurors something to lose. |
 | D-26 | 2026-11-15 | Evidence: the whitehat reveals report and PoC to the selected jurors (encrypted to their keys). Both parties can submit evidence and their signed message chain. | The on-chain hash proves it is the same report the company received. |
