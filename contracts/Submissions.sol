@@ -37,8 +37,10 @@ contract Submissions is ISubmissions {
   uint256 public constant ACCEPTANCE_BOND_DIVISOR = 100; // 1% of reward
 
   error BountyNotOpen();
+  error BountyStillOpen();
   error AlreadyAccepted();
   error BountyNotAccepted();
+  error NoAcceptedBond();
   error ZeroBond();
   error IncorrectBond();
   error EmptyHash();
@@ -84,6 +86,18 @@ contract Submissions is ISubmissions {
 
     acceptedBonds[bountyId][msg.sender] = msg.value;
     emit BountyAccepted(bountyId, msg.sender, msg.value);
+  }
+
+  function reclaimAcceptanceBond(uint256 bountyId) external nonReentrant {
+    IBountyEscrow.Bounty memory bounty = escrow.getBounty(bountyId);
+    require(!bounty.open || queues[bountyId].paid, BountyStillOpen());
+
+    uint256 bond = acceptedBonds[bountyId][msg.sender];
+    require(bond != 0, NoAcceptedBond());
+    delete acceptedBonds[bountyId][msg.sender];
+
+    claimableBonds[msg.sender] += bond;
+    emit AcceptanceBondReclaimed(bountyId, msg.sender, bond);
   }
 
   function acceptedBondOf(uint256 bountyId, address whitehat) external view returns (uint256) {

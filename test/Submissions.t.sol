@@ -152,6 +152,21 @@ contract SubmissionsTest is Test {
     submissions.commit(BOUNTY_ID, REPORT_HASH);
   }
 
+  function test_ReclaimAcceptanceBondAfterBountyCloses() public {
+    vm.prank(WHITEHAT);
+    submissions.acceptBounty{value: SUBMISSION_BOND}(BOUNTY_ID);
+
+    vm.prank(WHITEHAT);
+    vm.expectRevert(Submissions.BountyStillOpen.selector);
+    submissions.reclaimAcceptanceBond(BOUNTY_ID);
+
+    _setBounty(false);
+    vm.prank(WHITEHAT);
+    submissions.reclaimAcceptanceBond(BOUNTY_ID);
+    assertEq(submissions.acceptedBondOf(BOUNTY_ID, WHITEHAT), 0);
+    assertEq(submissions.claimableBonds(WHITEHAT), SUBMISSION_BOND);
+  }
+
   function test_OnlyHeadCanRevealAndDecisionWindowStartsAtReceiptRegistration() public {
     uint256 first = _commit(WHITEHAT);
     uint256 next = _commit(OTHER);

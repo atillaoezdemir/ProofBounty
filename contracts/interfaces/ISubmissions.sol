@@ -25,6 +25,7 @@ interface ISubmissions {
   }
 
   event BountyAccepted(uint256 indexed bountyId, address indexed whitehat, uint256 bond);
+  event AcceptanceBondReclaimed(uint256 indexed bountyId, address indexed whitehat, uint256 bond);
   event Committed(
     uint256 indexed submissionId,
     uint256 indexed bountyId,
@@ -44,6 +45,9 @@ interface ISubmissions {
   /// @notice Accepts a bounty task by locking 1% of the reward as the submission bond.
   /// Emits BountyAccepted so the dApp can send the initial message to the company.
   function acceptBounty(uint256 bountyId) external payable;
+
+  /// @notice Reclaims an unused acceptance bond once the bounty is closed or paid.
+  function reclaimAcceptanceBond(uint256 bountyId) external;
 
   function acceptedBondOf(uint256 bountyId, address whitehat) external view returns (uint256);
 
