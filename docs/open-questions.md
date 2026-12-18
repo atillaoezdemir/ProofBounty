@@ -50,7 +50,7 @@ Known gaps:
 
 - Concrete durations: decision period, appeal period, withdrawal notice period, maximum fix window.
 - Bond amounts: rejection bond, dispute bond.
-- `submissionBond` in `BountyParams`: the bond is 1% of the reward (D-54), but the escrow still
+- `submissionBond` in `BountyParams`: the bond is 1% of the reward (D-08), but the escrow still
   requires this value and the dApp shows it. Remove it, or require it to equal 1% of the reward?
 
 ## Arbitration
