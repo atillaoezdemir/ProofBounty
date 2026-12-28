@@ -8,6 +8,7 @@ RUN git config --global url."https://github.com/".insteadOf ssh://git@github.com
     && npm ci --ignore-scripts
 COPY hardhat.config.ts tsconfig.json ./
 COPY contracts ./contracts
+COPY ignition/modules ./ignition/modules
 COPY scripts ./scripts
 COPY docker ./docker
 RUN npm run compile

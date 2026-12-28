@@ -38,6 +38,7 @@
 
 # Ignition deployments to the local node
 /ignition/deployments/chain-31337
+/ignition/deployments/local-*
 
 # Generated browser deployment manifest (addresses/ABIs change with local chain resets)
 /frontend/public/runtime

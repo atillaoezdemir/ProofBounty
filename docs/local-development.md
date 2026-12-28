@@ -67,16 +67,26 @@ credentials. Keep any unrelated API keys or real wallet secrets out of these fil
 ## Deployment and reset protection
 
 The image compiles the current Solidity code. `scripts/deploy-local.ts` uses ONLY the local node's
-unlocked test accounts and rejects a non-Hardhat or non-31337 target. It deploys Arbitration,
-BountyEscrow, KeyRegistry, MockRandomnessProvider and Submissions; links Submissions to both vaults;
-sets the explicitly illustrative policy; registers/stakes 30 jurors; and creates one open 1-ETH bounty.
+unlocked test accounts and rejects a non-Hardhat or non-31337 target. It deploys through Ignition's
+`LocalPlatformModule`, which uses `PlatformModule` to deploy Arbitration, BountyEscrow, Submissions
+and the existing KeyRegistry module, then links Submissions to both vaults. The local module adds
+MockRandomnessProvider, the explicitly illustrative policy, 30 registered/staked jurors and one
+open 1-ETH bounty. The script requires the documented 33-account node.
+
+The reusable `ignition/modules/Platform.ts` takes an explicit `PlatformModule.deliverySigner`
+parameter and makes no economic, randomness or seeding choices. The local script supplies account #2.
+All deployments, links and seed transactions are journaled by Ignition. The local deployment ID includes
+the Hardhat instance and a fingerprint of compiled contracts, modules and the publishing script.
+Rerunning on the same instance/build resumes without relinking, restaking or creating another bounty;
+a node reset or changed build gets a fresh deployment. Local journals under `ignition/deployments/local-*`
+are ignored by Git. Neither a manual journal reset nor copying addresses is required.
 
 The 33 accounts are: account #0 Company/deployer, #1 Whitehat, #2 delivery signer, #3–#32 jurors.
 Juror encryption keys are NOT fabricated by the seed: publish a real key through the existing wallet
 messaging flow before that juror becomes eligible. There is no seeded dispute or claim of actual PoC
 execution in this preview.
 
-The watcher compares the Hardhat instance and compiled-contract fingerprint. It atomically publishes
+The watcher compares the Hardhat instance and deployment fingerprint. It atomically publishes
 fresh addresses, complete compiled ABIs, code hashes, deployment block and public seed metadata into
 a shared volume. During deployment it publishes a not-ready marker. The frontend fetches this file at
 runtime, verifies the live instance and every contract's code, and disables contract UI if stale.
@@ -150,13 +160,16 @@ implemented or claimed safe by the current preview.
 npm ci
 npm ci --prefix frontend
 npx hardhat node --network hardhatMainnet     # keep running in its own terminal
-npm run deploy:local                        # actual full local deployment + seed
+npm run deploy:local                        # Ignition deployment + seed + frontend manifest
 npm run watch:deployment                    # optional restart watcher on the host
 npm run relay
 npm run dev --prefix frontend               # port 3000
 ```
 
-The old key-only Ignition command remains available as `npm run deploy:keys:local`. It does NOT
+`test/Deployment.ts` deploys the actual Ignition modules and checks bytecode, constructor addresses,
+both Submissions links, the delivery signer, juror stakes and the seeded bounty.
+
+The key-only Ignition command remains available as `npm run deploy:keys:local`. It does NOT
 publish a complete application manifest. `npm run demo:arbitration` is unchanged: it creates an
 isolated temporary Hardhat connection, runs an entire dispute and exits. It neither seeds nor reuses
 the Compose node and does not change bounties visible in this browser preview.

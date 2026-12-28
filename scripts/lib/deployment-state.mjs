@@ -13,5 +13,8 @@ export async function buildFingerprint() {
     const artifact = JSON.parse(await readFile(path, "utf8"));
     hash.update(JSON.stringify([artifact.abi, artifact.bytecode]));
   }
+  for (const path of ["ignition/modules/KeyRegistry.ts", "ignition/modules/Platform.ts", "ignition/modules/LocalPlatform.ts", "scripts/deploy-local.ts"]) {
+    hash.update(await readFile(path));
+  }
   return hash.digest("hex");
 }
