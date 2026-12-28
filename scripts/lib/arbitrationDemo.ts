@@ -38,7 +38,8 @@ export async function runArbitrationDemo() {
     submissionBond: parseEther("0.01"), rejectionBond: parseEther("0.02"), disputeBond: parseEther("0.03"),
     revealPeriod: 86400n, decisionPeriod: 86400n, appealPeriod: 86400n, noticePeriod: 86400n,
   }], { account: company.account, value: parseEther("1") });
-  await submissions.write.commit([1n, commitment], { account: whitehat.account, value: parseEther("0.01") });
+  await submissions.write.acceptBounty([1n], { account: whitehat.account, value: parseEther("0.01") });
+  await submissions.write.commit([1n, commitment], { account: whitehat.account });
   const signature = await deliverySigner.signTypedData({
     account: deliverySigner.account,
     domain: { name: "ProofBounty", version: "1", chainId, verifyingContract: submissions.address },

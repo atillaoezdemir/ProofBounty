@@ -85,7 +85,9 @@ contract ArbitrationIntegrationTest is Test {
     vm.prank(COMPANY);
     uint256 bountyId = escrow.createBounty{value: 1 ether}(params);
     vm.prank(WHITEHAT);
-    submissionId = submissions.commit{value: 0.01 ether}(bountyId, Commitments.report(REPORT, REPORT, WHITEHAT));
+    submissions.acceptBounty{value: 0.01 ether}(bountyId);
+    vm.prank(WHITEHAT);
+    submissionId = submissions.commit(bountyId, Commitments.report(REPORT, REPORT, WHITEHAT));
     bytes32 digest = submissions.deliveryReceiptDigest(submissionId, REPORT, EVIDENCE);
     (uint8 v, bytes32 r, bytes32 s) = vm.sign(SIGNER_KEY, digest);
     vm.prank(WHITEHAT);

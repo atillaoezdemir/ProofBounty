@@ -49,7 +49,9 @@ Known gaps:
 ## Parameters
 
 - Concrete durations: decision period, appeal period, withdrawal notice period, maximum fix window.
-- Bond amounts: submission bond, rejection bond, dispute bond.
+- Bond amounts: rejection bond, dispute bond.
+- `submissionBond` in `BountyParams`: the bond is 1% of the reward (D-08), but the escrow still
+  requires this value and the dApp shows it. Remove it, or require it to equal 1% of the reward?
 
 ## Arbitration deployment policy and remaining work
 
@@ -138,7 +140,6 @@ Gaps noticed while writing the docs. They are listed here so nobody fills them i
 
 ## Integration policy discrepancies (2026-12-13)
 
-- Current Submissions implements a head-of-queue workflow, while D-13 specifies parallel report handling. The implementation and `submissions-proposal.md` are preserved pending team agreement; Arbitration integration does not approve a change to D-13.
 - Current Submissions opens a zero-party-bond dispute on Company silence, while D-14 specifies automatic payout. Agree on the policy and jury funding before public deployment; this integration preserves both the existing decision and the other owner's implementation.
 - The local voting foundation entry was renumbered from S-08 to S-10 during integration: upstream S-08 (frontend tests) and S-09 (Ignition deployment) retain their IDs and content.
 

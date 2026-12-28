@@ -138,8 +138,10 @@ silence in the current implementation is tracked in [open-questions.md](open-que
 A *bond* is a deposit that a party loses if it turns out to be wrong, and gets back otherwise. It
 makes bad-faith actions cost money.
 
-- **Submission bond:** a small bond paid by the whitehat with each submission; lost if the report is
-  invalid. This is the spam protection.
+- **Submission bond:** 1% of the reward, locked by the whitehat when accepting a bounty. Acceptance
+  comes before the first message to the company and before each commit. The commit uses the bond; it
+  is lost if the report is invalid. A bond that was never used for a commit can be reclaimed once
+  the bounty is closed or has a valid reward candidate. New acceptances stop at that point. This is the spam protection.
 - **Rejection bond:** rejecting a report requires the company to post a bond and a reason.
 - **Dispute bond:** disputing a rejection requires the whitehat to post a bond.
 - In a dispute, both bonds move to the arbitration contract. The losing side loses its bond; the
@@ -185,6 +187,7 @@ Known gaps in these ideas are listed in [open-questions.md](open-questions.md).
 - Target version hash(es)
 - Known-issues hash
 - Escrowed funds
+- Bounty acceptances: whitehat address and locked bond
 - Report commitments with timestamps
 - Submission state: submitted / revealed / accepted / rejected / disputed / paid
 - Rejection reasons (as hash)
@@ -221,8 +224,9 @@ Known gaps in these ideas are listed in [open-questions.md](open-questions.md).
 
 ## 7. Submission lifecycle
 
-1. The Company posts a bounty and locks the reward. Whitehats commit report hashes and pay
-   their submission bonds. On-chain commit order determines priority.
+1. The Company posts a bounty and locks the reward. Before the first message and each commit,
+   the Whitehat accepts the bounty and locks 1% of the reward. The commit consumes that bond.
+   On-chain commit order determines priority.
 2. When a report's turn opens, the Whitehat delivers it encrypted off-chain and registers the
    reveal on-chain. This starts the Company's decision period.
 3. The Company can accept the report or reject it with a bond and a reason. Section 4.6
@@ -240,8 +244,7 @@ Report B                 +------> reveal -> acceptance -> wait for A's outcome
 Reward     locked --------------------------------------> one winner by priority
 ```
 
-Issue #6 tracks implementation of D-13. The original implementation keeps a rejected report
-at the front of the queue until its appeal expires or arbitration resolves it.
+Submissions implements D-13: rejection advances review immediately while earlier appeals remain open.
 
 **Key insight:** information cannot be taken back, but money can be held. Escrow, timeouts, and
 bonds solve the *fair exchange problem* (two parties who do not trust each other each want the
@@ -303,7 +306,7 @@ its coordinator and stores entropy before a separate delivery transaction. A pub
 subscription and provider validation remain outstanding.
 
 **Integration discrepancy:** Sections 4.5/4.6 and D-13/D-14 still describe the existing team decisions.
-Current upstream Submissions instead implements a queue and escalates Company silence to arbitration.
+Submissions implements D-13 review priority but escalates Company silence to arbitration.
 This branch preserves that implementation and records the discrepancy in open-questions.md; it does
 not silently replace those team decisions.
 
