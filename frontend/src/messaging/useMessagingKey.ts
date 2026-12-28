@@ -1,8 +1,9 @@
 import { useState } from "react";
-import type { Address } from "viem";
+import type { Address, Hex } from "viem";
 import { useConfig, useReadContract, useSignMessage, useWriteContract } from "wagmi";
 import { waitForTransactionReceipt } from "wagmi/actions";
-import { KEY_REGISTRY_ADDRESS, keyRegistryAbi } from "../contracts";
+import { useDeployment } from "../data/DeploymentProvider";
+import { loadDeployment } from "../data/deployment";
 import { type KeyPair, deriveKeyPair, keyDerivationMessage } from "./keys";
 
 /**
@@ -19,6 +20,8 @@ export function forgetMessagingKeys() {
 /** The wallet's messaging key: derived on request, kept in memory, registered on-chain (D-39). */
 export function useMessagingKey(address: Address) {
   const config = useConfig();
+  const { deployment } = useDeployment();
+  const registry = deployment!.contracts.KeyRegistry;
   const signMessage = useSignMessage();
   const writeContract = useWriteContract();
   const [, setUnlocked] = useState(0);
@@ -26,13 +29,14 @@ export function useMessagingKey(address: Address) {
   const [error, setError] = useState("");
 
   const registered = useReadContract({
-    address: KEY_REGISTRY_ADDRESS,
-    abi: keyRegistryAbi,
+    address: registry.address,
+    abi: registry.abi,
     functionName: "keyOf",
     args: [address],
+    scopeKey: deployment!.instanceId,
   });
 
-  const registeredKey = registered.data && registered.data !== "0x" ? registered.data : undefined;
+  const registeredKey = registered.data && registered.data !== "0x" ? registered.data as Hex : undefined;
   // A cached key counts only while it is the registered one.
   const cached = unlockedKeys.get(address.toLowerCase());
   const keys = cached && cached.publicKey === registeredKey ? cached : undefined;
@@ -42,12 +46,14 @@ export function useMessagingKey(address: Address) {
     setBusy(true);
     setError("");
     try {
+      const fresh = await loadDeployment();
+      if (fresh.instanceId !== deployment!.instanceId) throw new Error("Local chain restarted. Wait for fresh deployment.");
       const signature = await signMessage.mutateAsync({ message: keyDerivationMessage(address) });
       const derived = deriveKeyPair(signature);
       if (registeredKey !== derived.publicKey) {
         const hash = await writeContract.mutateAsync({
-          address: KEY_REGISTRY_ADDRESS,
-          abi: keyRegistryAbi,
+          address: registry.address,
+          abi: registry.abi,
           functionName: "setKey",
           args: [derived.publicKey],
         });

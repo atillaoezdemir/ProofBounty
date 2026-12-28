@@ -9,6 +9,36 @@ interface IArbitration {
     uint256 activePanels;
   }
 
+  struct Voting {
+    uint256 submissionId;
+    uint64 commitDeadline;
+    uint64 revealDeadline;
+    uint256 validVotes;
+    uint256 invalidVotes;
+  }
+
+  struct Vote {
+    bytes32 commitment;
+    bool revealed;
+    bool valid;
+  }
+
+  error VotingAlreadyStarted();
+  error VotingNotStarted();
+  error InvalidVotingDeadlines();
+  error InvalidPanel();
+  error CommitPeriodEnded();
+  error NotRevealPeriod();
+  error EmptyVoteCommitment();
+  error VoteAlreadyCommitted();
+  error VoteNotCommitted();
+  error VoteAlreadyRevealed();
+  error VoteCommitmentMismatch();
+
+  event VotingStarted(uint256 indexed disputeId, uint64 commitDeadline, uint64 revealDeadline);
+  event VoteCommitted(uint256 indexed disputeId, address indexed juror, bytes32 commitment);
+  event VoteRevealed(uint256 indexed disputeId, address indexed juror, bool valid);
+
   error JurorAlreadyRegistered();
   error JurorNotRegistered();
   error InvalidStakeAmount();
@@ -48,8 +78,24 @@ interface IArbitration {
   /// @notice Whether the dispute currently holds a lock on this juror's stake.
   function isJurorStakeLocked(uint256 disputeId, address juror) external view returns (bool);
 
+  /// @notice Voting methods take the unique roundId, NOT the parent disputeId.
+  /// Obtain it from Arbitration.getDispute(disputeId).roundId. Active members and the
+  /// preselected standby commit before any reveal; only active seats may reveal.
+  /// Hash: keccak256(abi.encode(chainId, arbitrationAddress, roundId, juror, valid, salt)).
+  function commitVote(uint256 roundId, bytes32 commitment) external;
+
+  /// @notice Reveals an immutable ballot in the round's reveal phase.
+  /// Original seats retain their original deadline; only a promoted standby gets the extension.
+  function revealVote(uint256 roundId, bool valid, bytes32 salt) external;
+
+  /// @notice Deadlines and raw active reveal counts, not a final ruling.
+  function getVoting(uint256 roundId) external view returns (Voting memory);
+
+  function getVote(uint256 roundId, address juror) external view returns (Vote memory);
+
   /// @notice Opens a dispute. Only the submissions contract. msg.value must equal
-  /// rejectionBond + disputeBond; arbitration returns the winner's bond and pays the jurors.
+  /// rejectionBond + disputeBond (both may be zero on the existing Company-timeout path).
+  /// Jury fees are funded separately; economic credits are allocated only at finality.
   function openDispute(
     uint256 submissionId,
     address company,

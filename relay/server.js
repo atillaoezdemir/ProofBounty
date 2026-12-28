@@ -103,7 +103,8 @@ export function createRelay({ dataFile } = {}) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.RELAY_PORT ?? 8787);
   const dataFile = process.env.RELAY_DATA ?? fileURLToPath(new URL("./data/messages.jsonl", import.meta.url));
-  createRelay({ dataFile }).listen(port, "127.0.0.1", () => {
-    console.log(`Relay listening on http://127.0.0.1:${port}, messages in ${dataFile}`);
+  const host = process.env.RELAY_HOST ?? "127.0.0.1";
+  createRelay({ dataFile }).listen(port, host, () => {
+    console.log(`Relay listening on http://${host}:${port}, messages in ${dataFile}`);
   });
 }

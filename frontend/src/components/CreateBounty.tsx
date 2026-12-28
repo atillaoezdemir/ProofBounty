@@ -4,6 +4,7 @@ import { useConnection } from "wagmi";
 import type { BountyParams, BountyText } from "../bounty";
 import { type BountyFormValues, INITIAL_VALUES, parseBountyForm } from "../bountyForm";
 import { appChain } from "../wagmi";
+import { DATA_MODE } from "../contracts";
 import "./CreateBounty.css";
 
 type TextField = Exclude<keyof BountyFormValues, "versions">;
@@ -23,15 +24,17 @@ const PERIODS: [TextField, string][] = [
 ];
 
 interface Props {
-  onCreate: (company: Address, params: BountyParams, text: BountyText) => void;
+  onCreate: (company: Address, params: BountyParams, text: BountyText) => Promise<void>;
+  ready: boolean;
 }
 
-export function CreateBounty({ onCreate }: Props) {
+export function CreateBounty({ onCreate, ready }: Props) {
   const { address, chainId } = useConnection();
   const [expanded, setExpanded] = useState(false);
   const [values, setValues] = useState(INITIAL_VALUES);
   const [error, setError] = useState("");
   const [created, setCreated] = useState("");
+  const [pending, setPending] = useState(false);
 
   if (!address) {
     return <p className="create-hint">Connect a wallet to post a bounty.</p>;
@@ -51,16 +54,18 @@ export function CreateBounty({ onCreate }: Props) {
     setError("");
   }
 
-  function handleSubmit(event: FormEvent) {
+  async function handleSubmit(event: FormEvent) {
     event.preventDefault();
+    setPending(true);
+    setError("");
     try {
       const { params, text } = parseBountyForm(values);
-      onCreate(company, params, text);
+      await onCreate(company, params, text);
       setCreated(text.title);
       close();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
-    }
+    } finally { setPending(false); }
   }
 
   function input([field, label]: [TextField, string]) {
@@ -83,6 +88,7 @@ export function CreateBounty({ onCreate }: Props) {
       <section className="create-bounty">
         <button
           className="primary create-btn"
+          disabled={!ready}
           onClick={() => {
             setCreated("");
             setExpanded(true);
@@ -92,7 +98,7 @@ export function CreateBounty({ onCreate }: Props) {
         </button>
         {created && (
           <p className="create-success" role="status">
-            “{created}” was added to the list (mock data, no transaction sent).
+            “{created}” {DATA_MODE === "mock" ? "was added to demo data; no transaction sent." : "was confirmed on the local blockchain."}
           </p>
         )}
       </section>
@@ -183,8 +189,8 @@ export function CreateBounty({ onCreate }: Props) {
             {error}
           </p>
         )}
-        <button type="submit" className="primary submit-btn">
-          Create bounty (mock)
+        <button type="submit" className="primary submit-btn" disabled={pending || !ready}>
+          {pending ? "Confirming transaction…" : DATA_MODE === "mock" ? "Create bounty (demo)" : "Create bounty"}
         </button>
       </form>
     </section>

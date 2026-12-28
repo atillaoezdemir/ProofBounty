@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useState } from "react";
-import { type Address, type Hex, isAddress, isAddressEqual } from "viem";
+import { type Address, type Hex, isAddress, isAddressEqual, keccak256, toHex } from "viem";
 import { useConnection, useReadContract, useSignTypedData } from "wagmi";
-import { KEY_REGISTRY_ADDRESS, RELAY_URL, keyRegistryAbi } from "../contracts";
+import { RELAY_URL } from "../contracts";
+import { useDeployment } from "../data/DeploymentProvider";
 import { shortAddress } from "../format";
 import { decrypt } from "../messaging/encryption";
 import type { KeyPair } from "../messaging/keys";
@@ -17,16 +18,19 @@ const transport = createRelayTransport(RELAY_URL);
 /** Prototype of the encrypted, signed off-chain messages (issue #11). */
 export function Messages() {
   const { address, chainId, isDisconnected } = useConnection();
+  const { deployment } = useDeployment();
+  useEffect(() => { forgetMessagingKeys(); }, [deployment?.instanceId]);
   useEffect(() => {
     if (isDisconnected) forgetMessagingKeys();
   }, [isDisconnected]);
 
-  if (!address || chainId !== appChain.id) return null;
-  return <MessagesPanel key={address} address={address} />;
+  if (!address || chainId !== appChain.id || !deployment) return null;
+  return <MessagesPanel key={`${deployment.instanceId}:${address}`} address={address} />;
 }
 
 function MessagesPanel({ address }: { address: Address }) {
   const key = useMessagingKey(address);
+  const registry = useDeployment().deployment!.contracts.KeyRegistry;
   const peerStorageKey = `proofbounty:peer:${address.toLowerCase()}`;
   const [peer, setPeerState] = useState(() => localStorage.getItem(peerStorageKey) ?? "");
 
@@ -39,7 +43,7 @@ function MessagesPanel({ address }: { address: Address }) {
   if (key.registryError) {
     body = (
       <p className="messages-error">
-        No key registry at {shortAddress(KEY_REGISTRY_ADDRESS)}. Deploy it with{" "}
+        No key registry at {shortAddress(registry.address)}. Deploy it with{" "}
         <code>npm run deploy:local</code>.
       </p>
     );
@@ -79,19 +83,22 @@ function MessagesPanel({ address }: { address: Address }) {
 }
 
 function Thread({ me, peer, keys }: { me: Address; peer: Address; keys: KeyPair }) {
-  const thread = `demo:${[me, peer].map((a) => a.toLowerCase()).sort().join(":")}`;
+  const deployment = useDeployment().deployment!;
+  const registry = deployment.contracts.KeyRegistry;
+  const thread = `local:${keccak256(toHex([deployment.instanceId, ...[me, peer].map((a) => a.toLowerCase()).sort()].join(":")))}`;
   const signTypedData = useSignTypedData();
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState("");
 
   const peerKey = useReadContract({
-    address: KEY_REGISTRY_ADDRESS,
-    abi: keyRegistryAbi,
+    address: registry.address,
+    abi: registry.abi,
     functionName: "keyOf",
     args: [peer],
+    scopeKey: deployment.instanceId,
   });
-  const peerPublicKey: Hex | undefined = peerKey.data && peerKey.data !== "0x" ? peerKey.data : undefined;
+  const peerPublicKey: Hex | undefined = peerKey.data && peerKey.data !== "0x" ? peerKey.data as Hex : undefined;
 
   const messages = useQuery({
     queryKey: ["thread", thread],

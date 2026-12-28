@@ -49,14 +49,37 @@ Known gaps:
 ## Parameters
 
 - Concrete durations: decision period, appeal period, withdrawal notice period, maximum fix window.
-- Bond amounts: submission bond, rejection bond, dispute bond.
+- Bond amounts: rejection bond, dispute bond.
+- `submissionBond` in `BountyParams`: the bond is 1% of the reward (D-08), but the escrow still
+  requires this value and the dApp shows it. Remove it, or require it to equal 1% of the reward?
 
-## Arbitration
+## Arbitration deployment policy and remaining work
 
-- Whether juror eligibility requires a minimum stake threshold beyond a nonzero stake.
-- Juror selection randomness method (and documenting its limitations).
-- Panel size.
-- Whether an appeal round is included.
+Implemented design and accepted limitations: [arbitration-mvp.md](arbitration-mvp.md).
+
+- Choose minimumStake, per-case collateral and economic penalty exposure before public use.
+- Choose jurorFee, standbyFee, appealBond and who sponsors initial arbitration, especially the
+  zero-party-bond Company-timeout path. Participation-completion fees currently have no live defaults.
+- Choose losingCompensationBps and penaltyRemainderRecipient. Choose administrative no-ruling
+  compensation separately (abortedCompensationBps); do not silently treat an abort as a loss.
+- Choose forfeitedBondRecipient, and confirm the D-34 integration with Submissions' submission bond.
+- Choose selection/evidence/commit/reveal/appeal durations, faultThreshold and suspensionPeriod.
+  The additional standby reveal extension is already 24 hours; one simultaneous wave with up to 3/5/7 promotions is the MVP bound (D-53).
+- Review the additive onArbitrationAborted callback and completed Escrow implementation with owners
+  before merge. Agree on any recovery for permanent misdeployment/immutable callback bugs; current
+  delivery retries handle temporary failure and preserve exactly-once economic accounting.
+- Pick the public testnet and verify/fund the VRF v2.5 coordinator/subscription, confirmations and
+  callback gas there. Adapter stub tests are not live service/proof-verifier validation.
+- Agree on a vetted demo cohort, off-chain conflicts and competence checks. Open registration is not
+  Sybil-resistant; no address-based mechanism proves real-world independence.
+- Complete juror-facing evidence delivery, key-history retention and an Arbitration/appeal UI. Current
+  manifest acknowledgments do not prove decryption/availability, and a withheld acknowledgment causes
+  bounded fallback without a commit/reveal penalty. D-02 enforcement for unreachable/wrong environments
+  remains a juror/evidence protocol question, not an implemented external reachability oracle.
+- Document operator/keeper responsibility for advancing phases. Linear candidate scanning is an MVP
+  tradeoff for a small pool; larger or adversarial registration requires further bounded processing.
+- Retain the accepted collusion and previous-winner sabotage limitations; do not market the MVP as
+  anonymous or economically attack-proof merely because selection is random.
 
 ## Off-chain and frontend
 
@@ -88,14 +111,14 @@ Gaps noticed while writing the docs. They are listed here so nobody fills them i
 - **Who decides that a submission bond is lost?** If the company's rejection alone forfeits it,
   the whitehat's only remedy is a dispute; confirm this is intended.
 
-## Raised while writing the interfaces (not yet discussed by the team)
+## Submission interfaces
 
-- **Silence (D-14).** Who is paid when the company stays silent on several reports? How is an invalid
-  report kept from collecting the reward this way?
+- **Silence (D-14).** D-14 specifies automatic payout, while Submissions currently opens a
+  dispute on timeout. Reconcile the decision log with the agreed timeout policy. D-13
+  determines priority whenever earlier reports are still eligible.
 - **Reveal deadline.** A whitehat who commits and never delivers would block the withdrawal. The
   interface has a `revealPeriod` for this; confirm it and decide what happens to the bond.
 - **Other pending submissions.** What happens to them, and to their bonds, once the bounty has paid?
-- **Order of payouts.** Can a later report be paid while an earlier one is still open or in dispute?
 
 ## Raised while setting up the dApp (not yet discussed by the team)
 
@@ -114,3 +137,18 @@ Gaps noticed while writing the docs. They are listed here so nobody fills them i
   and block it for the participants. Should the relay verify signatures and participants?
 - **Key derivation.** The derived key depends on deterministic wallet signatures, and a site that
   gets a user to sign the same message learns the key. Is this acceptable for the demo?
+
+## Integration policy discrepancies (2026-12-13)
+
+- Current Submissions opens a zero-party-bond dispute on Company silence, while D-14 specifies automatic payout. Agree on the policy and jury funding before public deployment; this integration preserves both the existing decision and the other owner's implementation.
+- The local voting foundation entry was renumbered from S-08 to S-10 during integration: upstream S-08 (frontend tests) and S-09 (Ignition deployment) retain their IDs and content.
+
+## Local preview follow-up
+
+- Juror/dispute/commit/reveal/appeal screens are not implemented. Future commitment UI must retain
+  a cryptographically random salt, vote and full chain/contract/round/juror context in a recoverable,
+  encrypted user-controlled record BEFORE sending commit. Losing that record prevents reveal.
+- The frontend now reads/creates real local bounties; title/scope text remains local manifest/browser
+  metadata checked against the on-chain scope hash, not a new shared metadata-storage decision.
+- Docker uses mock randomness and illustrative economic inputs only. The runtime manifest contains
+  public deployment information, never wallet keys or production access credentials.

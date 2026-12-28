@@ -101,29 +101,47 @@ dispute.** How the environment is delivered and how it is tied to the version ha
 The hash of the company's known-issues list is stored at bounty creation. A "we already knew this"
 claim is only valid if it is backed by this earlier on-chain commitment.
 
-### 4.5 Report visibility: parallel, first valid report wins
+### 4.5 Report review and reward priority
 
-- The company sees all reports immediately (reports are handled in parallel, not queued).
-- A report is **valid** only if it contains reproducible steps, i.e. a runnable PoC.
-- The **first valid report** receives the reward.
-- Every rejection is recorded on-chain. Accepting a later report on the same issue after rejecting
-  an earlier one is therefore provably contradictory.
-- If a later report is chosen over an earlier one, the earlier reporter automatically gets a right
-  to dispute.
-- Hints and partial solutions can earn a partial reward (Section 4.8).
+The Company reviews reports in on-chain commit order (D-13). Each Whitehat
+reveals only when their turn opens. A valid report must include a runnable PoC. The platform
+records each rejection on-chain and starts two independent periods at that point.
+
+- The rejected Whitehat can dispute during their appeal period, even after review has moved on.
+- The next Whitehat gets their full reveal period immediately. The Company can review and
+  accept that report while an earlier appeal window is open or arbitration is pending.
+
+**The first valid report wins.** Acceptance records a valid report. The reward stays locked
+while an earlier report could still win, including during its appeal window and any resulting
+arbitration. Once priority is settled, the earliest valid report by commit order receives the
+single reward exactly once. The order of rulings cannot change priority. A later acceptance
+does not give a new appeal window to someone whose deadline expired.
+
+For two reports A and B committed in that order, suppose the Company rejects A and accepts B.
+
+| Status of A | Reward |
+| --- | --- |
+| Appeal window open or dispute unresolved | Remains in escrow |
+| Timely dispute ends with a final valid ruling | A wins |
+| Appeal expires without a dispute or the final ruling is invalid | B wins |
+
+Partial rewards for hints and incomplete solutions are a separate topic (Section 4.8).
 
 ### 4.6 Timeouts
 
 If the company does not respond within the decision period, the reward is released to the whitehat
-automatically. Who is paid when several reports are waiting is open.
+automatically under D-14, subject to the priority rule in Section 4.5. The treatment of Company
+silence in the current implementation is tracked in [open-questions.md](open-questions.md).
 
 ### 4.7 Bonds
 
 A *bond* is a deposit that a party loses if it turns out to be wrong, and gets back otherwise. It
 makes bad-faith actions cost money.
 
-- **Submission bond:** a small bond paid by the whitehat with each submission; lost if the report is
-  invalid. This is the spam protection.
+- **Submission bond:** 1% of the reward, locked by the whitehat when accepting a bounty. Acceptance
+  comes before the first message to the company and before each commit. The commit uses the bond; it
+  is lost if the report is invalid. A bond that was never used for a commit can be reclaimed once
+  the bounty is closed or has a valid reward candidate. New acceptances stop at that point. This is the spam protection.
 - **Rejection bond:** rejecting a report requires the company to post a bond and a reason.
 - **Dispute bond:** disputing a rejection requires the whitehat to post a bond.
 - In a dispute, both bonds move to the arbitration contract. The losing side loses its bond; the
@@ -169,6 +187,7 @@ Known gaps in these ideas are listed in [open-questions.md](open-questions.md).
 - Target version hash(es)
 - Known-issues hash
 - Escrowed funds
+- Bounty acceptances: whitehat address and locked bond
 - Report commitments with timestamps
 - Submission state: submitted / revealed / accepted / rejected / disputed / paid
 - Rejection reasons (as hash)
@@ -205,28 +224,27 @@ Known gaps in these ideas are listed in [open-questions.md](open-questions.md).
 
 ## 7. Submission lifecycle
 
-1. The company posts a bounty and locks the reward.
-2. The whitehat commits the report hash and pays the submission bond.
-3. The whitehat delivers the encrypted report off-chain and marks it as revealed on-chain.
-4. **Decision period** (e.g. 14 days):
-   - **accept** → payout (exact timing is open);
-   - **reject** → the company posts a bond and a reason;
-   - **silence** → automatic payout (Section 4.6).
-5. **Appeal period** (e.g. 7 days): the whitehat may dispute, posting a bond.
-6. **Arbitration** (Section 8).
-7. The contract executes the ruling; the loser forfeits its bond.
-
-Durations and bond amounts are examples; the concrete values are open.
+1. The Company posts a bounty and locks the reward. Before the first message and each commit,
+   the Whitehat accepts the bounty and locks 1% of the reward. The commit consumes that bond.
+   On-chain commit order determines priority.
+2. When a report's turn opens, the Whitehat delivers it encrypted off-chain and registers the
+   reveal on-chain. This starts the Company's decision period.
+3. The Company can accept the report or reject it with a bond and a reason. Section 4.6
+   covers silence.
+4. Rejection starts the next report's reveal period immediately. The rejected Whitehat
+   retains their own appeal deadline and may post a dispute bond to open arbitration
+   (Section 8). Several disputes can proceed independently.
+5. The platform applies each final ruling once and settles the dispute bonds. It releases
+   the bounty reward only when the winner is known under Section 4.5.
 
 ```
-            commit            reveal             accept
-  (none) ──────────▶ submitted ─────▶ revealed ──────────▶ accepted ──▶ paid
-                                         │  │                  ▲
-                                         │  └── timeout ───────┼──────▶ paid
-                                  reject │                     │
-                                         ▼      dispute        │ ruling
-                                     rejected ──────────▶ disputed
+Report A   reveal -> rejection -> appeal window -> dispute -> final ruling
+                         |
+Report B                 +------> reveal -> acceptance -> wait for A's outcome
+Reward     locked --------------------------------------> one winner by priority
 ```
+
+Submissions implements D-13: rejection advances review immediately while earlier appeals remain open.
 
 **Key insight:** information cannot be taken back, but money can be held. Escrow, timeouts, and
 bonds solve the *fair exchange problem* (two parties who do not trust each other each want the
@@ -240,55 +258,59 @@ part is making it trustworthy.
 
 ## 8. Arbitration
 
-The arbitration system is **built and tested as part of this project**. It is not a mock and not an
-external service. The design below is the initial design, inspired by Kleros and the UMA Optimistic
-Oracle.
+The implemented Arbitration MVP uses the platform's own registered, ETH-staked jurors. It retains
+commit-reveal (D-28) and yes/no substantive rulings (D-33), but supersedes stake-weighted selection
+and minority slashing. The complete implementation, policy inputs, API, limitations and local demo
+are described in [arbitration-mvp.md](arbitration-mvp.md).
 
-- **Juror pool:** jurors register and stake tokens to be eligible. (*Staking*: locking tokens that
-  can be partly taken away as a penalty.)
-- **Juror selection:** a small, odd-numbered panel is drawn per dispute, weighted by stake.
-  On-chain randomness is manipulable (e.g. block-based values can be influenced by block
-  producers). A method must be chosen and its limitations documented (open).
-- **Evidence:** the whitehat reveals the report and PoC to the selected jurors, encrypted to their
-  keys. The on-chain hash proves that it is the same report the company received. Both parties can
-  submit evidence and their signed message chain.
-- **Verification:** jurors run the PoC in the reproduction environment that the company must
-  provide for the committed version (Section 4.3). If the company does not provide it, the company
-  loses the dispute. The burden lies with the company because it is the only party that controls
-  the system.
-- **Voting:** commit-reveal. Jurors first submit a hash of their vote and reveal it later, so they
-  cannot copy each other.
-- **Incentives:** jurors who vote with the majority are rewarded from the losing party's bond and
-  the arbitration fee. Minority voters and jurors who fail to reveal lose part of their stake. This
-  relies on a *Schelling point*: when people cannot coordinate, they tend to pick the answer they
-  expect everyone else to pick — and for an objectively checkable question, that is the truth. So
-  voting honestly is the most profitable strategy.
-- **Appeal:** optionally one appeal round with a larger panel and a higher fee (to be decided
-  during design — open).
-- **Confidentiality:** to limit exposure of vulnerability details, disputes may be heard after the
-  fix window.
-- **Testing:** the arbitration contracts are covered with unit tests, *fuzz tests* (tests run with
-  many random inputs), and scenario tests: honest majority, colluding minority, non-revealing
-  jurors, company never responding, etc.
+- **Pool and selection:** target 30 initial jurors, expandable; only enough eligible jurors for the
+  current panel are required. Uniform selection without replacement uses provider-verified entropy.
+  Stake controls collateral eligibility, never selection weight. Parties and all previously selected
+  jurors/standbys in this dispute are excluded. Candidates and collateral are frozen before entropy.
+- **Levels:** 3, 5 and 7 active seats. Levels 1 and 2 have an appeal window; Level 3 is final.
+  Intermediate rulings and all earlier rounds remain readable. Only the adversely affected party
+  may appeal, posting the configured next-level funding.
+- **Evidence:** the Whitehat anchors a delivery-manifest hash; active jurors and the standby acknowledge
+  the exact manifest before voting. Reports/PoCs stay encrypted off-chain to snapshotted keys (D-26).
+  Jurors privately verify commitment identity and apply D-02/D-27 to the reproduction environment.
+  Acknowledgments do not cryptographically prove delivery, decryption or environment availability.
+- **Voting:** every active seat must complete one immutable commit and valid reveal. Each juror has
+  one vote. A majority exists only when every active seat is filled with a valid vote.
+- **Replacement:** up to 3/5/7 preselected standbys per level, committing before any active reveal.
+  All faulty active seats are replaced together in one bounded wave after original reveal expiry,
+  collecting both commit and reveal omissions. Valid participation stays intact; each replacement gets
+  24 hours. Original jurors keep their original deadline. There is no second wave or recruitment after
+  public reveals. Maximum selected cohort with reserves is 6+10+14=30.
+- **Stake and penalties:** the S-07 registration and whole-balance withdrawal locks remain. Each case
+  separately reserves its participation collateral; top-ups do not enlarge an old penalty. Missing
+  commits/required reveals cause one behavior-based fault and move that allocation to penalty escrow.
+  Minority votes and reversal on appeal never cause juror slashing or reputation faults.
+- **Compensation and fees:** per-level applicants and penalties are distinct. At finality, a winning
+  applicant receives the full relevant penalty; a loser receives a configured fraction. The fraction,
+  abort allocation, recipients and fee amounts remain open deployment-policy choices, not defaults.
+  Fees depend on completed participation, not vote direction. All fee, bond, stake, penalty and bounty
+  reward ledgers remain separate. Policy is configured once before opening disputes.
+- **Fallback:** an unsuccessful Level 1 with no ruling closes as AbortedNoRuling. Failed Levels 2/3
+  finalize the previous valid ruling. Funding, selection and evidence have finite timeout paths.
+  A bounded replacement cannot restart indefinitely. Prior-winner sabotage and juror/party collusion
+  are accepted and documented MVP limitations.
+- **Finality:** no reward payout during appeal windows or active appeals. Final economic accounting is
+  idempotent and uses pull credits. Callback delivery is separately retryable. Administrative abort
+  uses an additive Submissions callback, never onRuling(false). BountyEscrow records final claimable
+  reward entitlements so rejecting ETH cannot obstruct ruling delivery.
+- **Reputation:** objective missed duties increment faultCount; a configured threshold temporarily
+  suspends new eligibility. Fault history does not weight selection and does not change current duties.
 
-### Juror staking implementation
+The local demo uses an explicitly insecure mock provider. The VRF v2.5 adapter fixes and authenticates
+its coordinator and stores entropy before a separate delivery transaction. A public testnet, live
+subscription and provider validation remain outstanding.
 
-Jurors call `registerJuror()` once, then `stake()` with a nonzero amount of testnet ETH (D-35).
-`unstake(amount)` returns some or all of their stake when they have no active panel locks.
-Registration persists after a full withdrawal, so jurors can stake again without a second pool
-entry. `getJuror`, `getJurorCount`, and `getJurorAt` expose the records and indexed registration
-pool. A zero-stake record is not eligible for a panel; a minimum stake threshold, if any, is open.
+**Remaining integration discrepancy:** D-13 is implemented, including parallel appeals and commit-order
+reward priority. D-14 still specifies automatic payout on Company silence; Submissions instead opens
+arbitration. This separate policy question remains in open-questions.md.
 
-The staking foundation for #7 provides internal `_lockJurorStake(disputeId, juror)` and
-`_unlockJurorStake(disputeId, juror)` hooks. A lock blocks withdrawal of the juror's entire stake,
-including later top-ups. Each dispute has its own lock; every active panel must release its lock
-before withdrawal is possible. Duplicate locks and releases of nonexistent locks revert. The
-hooks have no external entry point in the production contract. A test harness exercises them
-without introducing a privileged panel manager.
-
-Panel selection (#8) will call the lock hook when assigning a juror. Settlement must apply any
-rewards and penalties before calling the unlock hook. `openDispute` remains a skeleton until #8;
-this staking change does not select panels, settle disputes, or implement incentives.
+Local services, real frontend integration and restart-safe deployment are described in
+[local-development.md](local-development.md).
 
 ## 9. Future work
 

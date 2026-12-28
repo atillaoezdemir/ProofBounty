@@ -368,7 +368,7 @@ contract ArbitrationTest is Test {
     vm.expectRevert(Linked.NotSubmissions.selector);
     arbitration.openDispute(1, ALICE, BOB, 0, 0);
     arbitration.linkSubmissions(address(this));
-    vm.expectRevert(NotImplemented.selector);
+    vm.expectRevert(abi.encodeWithSignature("PolicyNotConfigured()"));
     arbitration.openDispute(1, ALICE, BOB, 0, 0);
   }
 

@@ -49,6 +49,7 @@ interface IBountyEscrow {
   /// @notice Removes a pending submission. Only the submissions contract.
   function clearPending(uint256 bountyId) external;
 
-  /// @notice Pays the reward and closes the bounty. Only the submissions contract.
+  /// @notice Establishes the final reward entitlement and closes the bounty. Only Submissions.
+  /// The implementation exposes claimReward() separately so a recipient cannot block this call.
   function payout(uint256 bountyId, address whitehat) external;
 }
