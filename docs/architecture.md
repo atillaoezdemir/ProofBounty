@@ -101,21 +101,37 @@ dispute.** How the environment is delivered and how it is tied to the version ha
 The hash of the company's known-issues list is stored at bounty creation. A "we already knew this"
 claim is only valid if it is backed by this earlier on-chain commitment.
 
-### 4.5 Report visibility: parallel, first valid report wins
+### 4.5 Report review and reward priority
 
-- The company sees all reports immediately (reports are handled in parallel, not queued).
-- A report is **valid** only if it contains reproducible steps, i.e. a runnable PoC.
-- The **first valid report** receives the reward.
-- Every rejection is recorded on-chain. Accepting a later report on the same issue after rejecting
-  an earlier one is therefore provably contradictory.
-- If a later report is chosen over an earlier one, the earlier reporter automatically gets a right
-  to dispute.
-- Hints and partial solutions can earn a partial reward (Section 4.8).
+The Company reviews reports in on-chain commit order (D-13). Each Whitehat
+reveals only when their turn opens. A valid report must include a runnable PoC. The platform
+records each rejection on-chain and starts two independent periods at that point.
+
+- The rejected Whitehat can dispute during their appeal period, even after review has moved on.
+- The next Whitehat gets their full reveal period immediately. The Company can review and
+  accept that report while an earlier appeal window is open or arbitration is pending.
+
+**The first valid report wins.** Acceptance records a valid report. The reward stays locked
+while an earlier report could still win, including during its appeal window and any resulting
+arbitration. Once priority is settled, the earliest valid report by commit order receives the
+single reward exactly once. The order of rulings cannot change priority. A later acceptance
+does not give a new appeal window to someone whose deadline expired.
+
+For two reports A and B committed in that order, suppose the Company rejects A and accepts B.
+
+| Status of A | Reward |
+| --- | --- |
+| Appeal window open or dispute unresolved | Remains in escrow |
+| Timely dispute ends with a final valid ruling | A wins |
+| Appeal expires without a dispute or the final ruling is invalid | B wins |
+
+Partial rewards for hints and incomplete solutions are a separate topic (Section 4.8).
 
 ### 4.6 Timeouts
 
 If the company does not respond within the decision period, the reward is released to the whitehat
-automatically. Who is paid when several reports are waiting is open.
+automatically under D-14, subject to the priority rule in Section 4.5. The treatment of Company
+silence in the current implementation is tracked in [open-questions.md](open-questions.md).
 
 ### 4.7 Bonds
 
@@ -205,28 +221,27 @@ Known gaps in these ideas are listed in [open-questions.md](open-questions.md).
 
 ## 7. Submission lifecycle
 
-1. The company posts a bounty and locks the reward.
-2. The whitehat commits the report hash and pays the submission bond.
-3. The whitehat delivers the encrypted report off-chain and marks it as revealed on-chain.
-4. **Decision period** (e.g. 14 days):
-   - **accept** → payout (exact timing is open);
-   - **reject** → the company posts a bond and a reason;
-   - **silence** → automatic payout (Section 4.6).
-5. **Appeal period** (e.g. 7 days): the whitehat may dispute, posting a bond.
-6. **Arbitration** (Section 8).
-7. The contract executes the ruling; the loser forfeits its bond.
-
-Durations and bond amounts are examples; the concrete values are open.
+1. The Company posts a bounty and locks the reward. Whitehats commit report hashes and pay
+   their submission bonds. On-chain commit order determines priority.
+2. When a report's turn opens, the Whitehat delivers it encrypted off-chain and registers the
+   reveal on-chain. This starts the Company's decision period.
+3. The Company can accept the report or reject it with a bond and a reason. Section 4.6
+   covers silence.
+4. Rejection starts the next report's reveal period immediately. The rejected Whitehat
+   retains their own appeal deadline and may post a dispute bond to open arbitration
+   (Section 8). Several disputes can proceed independently.
+5. The platform applies each final ruling once and settles the dispute bonds. It releases
+   the bounty reward only when the winner is known under Section 4.5.
 
 ```
-            commit            reveal             accept
-  (none) ──────────▶ submitted ─────▶ revealed ──────────▶ accepted ──▶ paid
-                                         │  │                  ▲
-                                         │  └── timeout ───────┼──────▶ paid
-                                  reject │                     │
-                                         ▼      dispute        │ ruling
-                                     rejected ──────────▶ disputed
+Report A   reveal -> rejection -> appeal window -> dispute -> final ruling
+                         |
+Report B                 +------> reveal -> acceptance -> wait for A's outcome
+Reward     locked --------------------------------------> one winner by priority
 ```
+
+Issue #6 tracks implementation of D-13. The original implementation keeps a rejected report
+at the front of the queue until its appeal expires or arbitration resolves it.
 
 **Key insight:** information cannot be taken back, but money can be held. Escrow, timeouts, and
 bonds solve the *fair exchange problem* (two parties who do not trust each other each want the
