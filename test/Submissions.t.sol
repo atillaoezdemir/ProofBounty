@@ -269,7 +269,7 @@ contract SubmissionsTest is Test {
     _assertStatus(id, ISubmissions.Status.Disputed);
   }
 
-  function test_AppealForwardsBothBondsAndInvalidRulingAdvancesQueue() public {
+  function test_AppealForwardsBothBondsAndInvalidRulingPreservesNextReview() public {
     uint256 first = _commit(WHITEHAT);
     uint256 next = _commit(OTHER);
     _reveal(first, WHITEHAT);
@@ -340,6 +340,247 @@ contract SubmissionsTest is Test {
     submissions.finalize(id);
     _assertStatus(id, ISubmissions.Status.Closed);
     assertEq(arbitration.openedCount(), 0);
+  }
+
+  function _acceptedBehindRejection() private returns (uint256 first, uint256 second) {
+    first = _commit(WHITEHAT);
+    second = _commit(OTHER);
+    _reveal(first, WHITEHAT);
+    vm.warp(block.timestamp + 1 days);
+    _reject(first);
+    assertEq(submissions.queueHead(BOUNTY_ID), second);
+    assertEq(submissions.getSubmission(second).deadline, block.timestamp + REVEAL_PERIOD);
+    assertEq(submissions.getSubmission(first).deadline, block.timestamp + APPEAL_PERIOD);
+    _reveal(second, OTHER);
+    vm.prank(COMPANY);
+    submissions.accept(second);
+    _assertStatus(second, ISubmissions.Status.Accepted);
+    assertEq(escrow.pendingCount(BOUNTY_ID), 2);
+    assertEq(escrow.payoutCount(), 0);
+    assertEq(submissions.claimableBonds(OTHER), 0);
+  }
+
+  function _appeal(uint256 id, address whitehat) private {
+    vm.prank(whitehat);
+    submissions.dispute{value: DISPUTE_BOND}(id, CONVERSATION);
+  }
+
+  function _rule(uint256 id, bool valid) private {
+    vm.prank(address(arbitration));
+    submissions.onRuling(id, valid);
+  }
+
+  function test_AppealAtDeadlineBeatsLaterAcceptance() public {
+    (uint256 first, uint256 second) = _acceptedBehindRejection();
+    vm.warp(submissions.getSubmission(first).deadline);
+    vm.expectRevert(Submissions.DeadlineNotPassed.selector);
+    submissions.finalize(first);
+    vm.prank(OTHER);
+    vm.expectRevert(Submissions.NotWhitehat.selector);
+    submissions.dispute{value: DISPUTE_BOND}(first, CONVERSATION);
+    _appeal(first, WHITEHAT);
+    assertEq(escrow.payoutCount(), 0);
+    _rule(first, true);
+    _assertStatus(first, ISubmissions.Status.Paid);
+    _assertStatus(second, ISubmissions.Status.Closed);
+    assertEq(escrow.paidTo(), WHITEHAT);
+    assertEq(escrow.payoutCount(), 1);
+    assertEq(escrow.pendingCount(BOUNTY_ID), 0);
+    assertEq(submissions.claimableBonds(WHITEHAT), SUBMISSION_BOND);
+    assertEq(submissions.claimableBonds(OTHER), SUBMISSION_BOND);
+  }
+
+  function test_UnappealedExpiryReleasesLaterAcceptanceOnce() public {
+    (uint256 first, uint256 second) = _acceptedBehindRejection();
+    vm.expectRevert(Submissions.BountyNotOpen.selector);
+    submissions.commit{value: SUBMISSION_BOND}(BOUNTY_ID, REPORT_HASH);
+    _expire(first);
+    vm.prank(WHITEHAT);
+    vm.expectRevert(Submissions.DeadlinePassed.selector);
+    submissions.dispute{value: DISPUTE_BOND}(first, CONVERSATION);
+    submissions.finalize(first);
+    _assertStatus(second, ISubmissions.Status.Paid);
+    assertEq(escrow.paidTo(), OTHER);
+    assertEq(escrow.pendingCount(BOUNTY_ID), 0);
+    assertEq(submissions.claimableBonds(COMPANY), REJECTION_BOND + SUBMISSION_BOND);
+    vm.expectRevert(abi.encodeWithSelector(Submissions.InvalidStatus.selector, ISubmissions.Status.Closed));
+    submissions.finalize(first);
+    assertEq(escrow.payoutCount(), 1);
+  }
+
+  function test_CompanyAcceptsDuringArbitrationAndInvalidRulingReleasesReward() public {
+    uint256 first = _commit(WHITEHAT);
+    _reveal(first, WHITEHAT);
+    _reject(first);
+    _appeal(first, WHITEHAT);
+    // Appending after rejection must open review even with an unresolved earlier claim.
+    uint256 second = _commit(OTHER);
+    _reveal(second, OTHER);
+    vm.prank(COMPANY);
+    submissions.accept(second);
+    _assertStatus(second, ISubmissions.Status.Accepted);
+    assertEq(escrow.payoutCount(), 0);
+    _rule(first, false);
+    _assertStatus(second, ISubmissions.Status.Paid);
+    assertEq(escrow.paidTo(), OTHER);
+    vm.expectRevert(abi.encodeWithSelector(Submissions.InvalidStatus.selector, ISubmissions.Status.Closed));
+    _rule(first, true);
+    assertEq(escrow.payoutCount(), 1);
+    assertEq(escrow.pendingCount(BOUNTY_ID), 0);
+  }
+
+  function test_EarlierResolutionDoesNotRestartReviewOrSkipTheCurrentReport() public {
+    uint256 first = _commit(WHITEHAT);
+    uint256 second = _commit(OTHER);
+    uint256 third = _commit(WHITEHAT);
+    _reveal(first, WHITEHAT);
+    _reject(first);
+    _appeal(first, WHITEHAT);
+    _reveal(second, OTHER);
+    uint64 deadline = submissions.getSubmission(second).deadline;
+    vm.warp(block.timestamp + 1 days);
+    _rule(first, false);
+    assertEq(submissions.queueHead(BOUNTY_ID), second);
+    assertEq(submissions.getSubmission(second).deadline, deadline);
+    assertEq(submissions.getSubmission(third).deadline, 0);
+    _reject(second);
+    assertEq(submissions.queueHead(BOUNTY_ID), third);
+  }
+
+  function test_EarlierWinnerRefundsLaterRevealedAndWaitingReports() public {
+    uint256 first = _commit(WHITEHAT);
+    uint256 second = _commit(OTHER);
+    uint256 third = _commit(OTHER);
+    _reveal(first, WHITEHAT);
+    _reject(first);
+    _appeal(first, WHITEHAT);
+    _reveal(second, OTHER);
+    _rule(first, true);
+    vm.prank(COMPANY);
+    vm.expectRevert(Submissions.NotQueueHead.selector);
+    submissions.accept(second);
+    submissions.finalize(third);
+    submissions.finalize(second);
+    assertEq(submissions.claimableBonds(OTHER), 2 * SUBMISSION_BOND);
+    assertEq(escrow.pendingCount(BOUNTY_ID), 0);
+    assertEq(escrow.payoutCount(), 1);
+  }
+
+  function test_ClosedRejectionNeverReopensOnLaterAcceptance() public {
+    uint256 first = _commit(WHITEHAT);
+    uint256 second = _commit(OTHER);
+    _reveal(first, WHITEHAT);
+    _reject(first);
+    _reveal(second, OTHER);
+    _expire(first);
+    submissions.finalize(first);
+    vm.prank(COMPANY);
+    submissions.accept(second);
+    vm.prank(WHITEHAT);
+    vm.expectRevert(abi.encodeWithSelector(Submissions.InvalidStatus.selector, ISubmissions.Status.Closed));
+    submissions.dispute{value: DISPUTE_BOND}(first, CONVERSATION);
+    assertEq(escrow.paidTo(), OTHER);
+  }
+
+  function testFuzz_TwoAppealsAndLaterAcceptanceRespectCommitOrder(
+    bool firstValid, bool secondValid, bool secondRulesFirst
+  ) public {
+    address thirdWhitehat = address(0xD3);
+    vm.deal(thirdWhitehat, 1 ether);
+    uint256 first = _commit(WHITEHAT);
+    uint256 second = _commit(OTHER);
+    uint256 third = _commit(thirdWhitehat);
+    _reveal(first, WHITEHAT);
+    _reject(first);
+    _reveal(second, OTHER);
+    _reject(second);
+    _appeal(second, OTHER);
+    _appeal(first, WHITEHAT);
+    assertEq(arbitration.openedCount(), 2);
+    assertEq(address(arbitration).balance, 2 * (REJECTION_BOND + DISPUTE_BOND));
+    _reveal(third, thirdWhitehat);
+    vm.prank(COMPANY);
+    submissions.accept(third);
+    assertEq(escrow.payoutCount(), 0);
+    if (secondRulesFirst) {
+      _rule(second, secondValid);
+      assertEq(escrow.payoutCount(), 0);
+      _rule(first, firstValid);
+    } else {
+      _rule(first, firstValid);
+      assertEq(escrow.payoutCount(), firstValid ? 1 : 0);
+      _rule(second, secondValid);
+    }
+    assertEq(escrow.paidTo(), firstValid ? WHITEHAT : secondValid ? OTHER : thirdWhitehat);
+    assertEq(escrow.payoutCount(), 1);
+    assertEq(escrow.pendingCount(BOUNTY_ID), 0);
+    assertEq(submissions.claimableBonds(WHITEHAT), firstValid ? SUBMISSION_BOND : 0);
+    assertEq(submissions.claimableBonds(OTHER), secondValid ? SUBMISSION_BOND : 0);
+    assertEq(submissions.claimableBonds(thirdWhitehat), SUBMISSION_BOND);
+    assertEq(submissions.claimableBonds(COMPANY),
+      (firstValid ? 0 : SUBMISSION_BOND) + (secondValid ? 0 : SUBMISSION_BOND));
+  }
+
+  function test_CompanyActionsAndRevealIncludeTheDeadline() public {
+    uint256 first = _commit(WHITEHAT);
+    uint256 second = _commit(OTHER);
+    vm.warp(submissions.getSubmission(first).deadline);
+    _reveal(first, WHITEHAT);
+    vm.warp(submissions.getSubmission(first).deadline);
+    vm.prank(OTHER);
+    vm.expectRevert(Submissions.NotCompany.selector);
+    submissions.reject{value: REJECTION_BOND}(first, REASON, CONVERSATION);
+    _reject(first);
+    _reveal(second, OTHER);
+    _expire(first);
+    submissions.finalize(first);
+    vm.warp(submissions.getSubmission(second).deadline);
+    vm.prank(COMPANY);
+    submissions.accept(second);
+    assertEq(escrow.paidTo(), OTHER);
+    assertEq(escrow.pendingCount(BOUNTY_ID), 0);
+  }
+
+  function test_TimeoutRulingRespectsUnresolvedEarlierDispute() public {
+    uint256 first = _commit(WHITEHAT);
+    uint256 second = _commit(OTHER);
+    _reveal(first, WHITEHAT);
+    _reject(first);
+    _appeal(first, WHITEHAT);
+    _reveal(second, OTHER);
+    _expire(second);
+    vm.prank(COMPANY);
+    vm.expectRevert(Submissions.DeadlinePassed.selector);
+    submissions.reject{value: REJECTION_BOND}(second, REASON, CONVERSATION);
+    submissions.finalize(second);
+    assertEq(arbitration.rejectionBond(), 0);
+    assertEq(arbitration.disputeBond(), 0);
+    _rule(second, true);
+    _assertStatus(second, ISubmissions.Status.Accepted);
+    assertEq(escrow.payoutCount(), 0);
+    _rule(first, false);
+    assertEq(escrow.paidTo(), OTHER);
+    assertEq(escrow.pendingCount(BOUNTY_ID), 0);
+  }
+
+  function test_ExpiredMiddleReportLeavesEarlierAppealAndNextReviewIndependent() public {
+    uint256 first = _commit(WHITEHAT);
+    uint256 second = _commit(OTHER);
+    uint256 third = _commit(OTHER);
+    _reveal(first, WHITEHAT);
+    _reject(first);
+    _expire(second);
+    submissions.finalize(second);
+    assertEq(submissions.queueHead(BOUNTY_ID), third);
+    _appeal(first, WHITEHAT);
+    _reveal(third, OTHER);
+    vm.prank(COMPANY);
+    submissions.accept(third);
+    assertEq(escrow.payoutCount(), 0);
+    _rule(first, false);
+    _assertStatus(third, ISubmissions.Status.Paid);
+    assertEq(submissions.claimableBonds(COMPANY), 2 * SUBMISSION_BOND);
+    assertEq(escrow.pendingCount(BOUNTY_ID), 0);
   }
 
   function test_UnknownSubmissionHasNoPendingState() public {
