@@ -518,8 +518,10 @@ contract BountyEscrowTest is Test {
 
     assertFalse(escrow.getBounty(bountyId).open);
     assertEq(escrow.claimableRewards(WHITEHAT), 5 ether);
+    vm.stopPrank();
     vm.prank(WHITEHAT);
     escrow.claimReward();
+    vm.startPrank(SUBMISSIONS);
     assertEq(WHITEHAT.balance, 5 ether);
     assertEq(address(escrow).balance, 0);
 

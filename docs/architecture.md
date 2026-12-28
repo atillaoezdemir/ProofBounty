@@ -305,10 +305,9 @@ The local demo uses an explicitly insecure mock provider. The VRF v2.5 adapter f
 its coordinator and stores entropy before a separate delivery transaction. A public testnet, live
 subscription and provider validation remain outstanding.
 
-**Integration discrepancy:** Sections 4.5/4.6 and D-13/D-14 still describe the existing team decisions.
-Submissions implements D-13 review priority but escalates Company silence to arbitration.
-This branch preserves that implementation and records the discrepancy in open-questions.md; it does
-not silently replace those team decisions.
+**Remaining integration discrepancy:** D-13 is implemented, including parallel appeals and commit-order
+reward priority. D-14 still specifies automatic payout on Company silence; Submissions instead opens
+arbitration. This separate policy question remains in open-questions.md.
 
 Local services, real frontend integration and restart-safe deployment are described in
 [local-development.md](local-development.md).

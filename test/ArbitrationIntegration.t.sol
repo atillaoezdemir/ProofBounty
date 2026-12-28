@@ -84,6 +84,10 @@ contract ArbitrationIntegrationTest is Test {
     });
     vm.prank(COMPANY);
     uint256 bountyId = escrow.createBounty{value: 1 ether}(params);
+    return _reportForBounty(bountyId);
+  }
+
+  function _reportForBounty(uint256 bountyId) internal returns (uint256 submissionId) {
     vm.prank(WHITEHAT);
     submissions.acceptBounty{value: 0.01 ether}(bountyId);
     vm.prank(WHITEHAT);
@@ -92,6 +96,50 @@ contract ArbitrationIntegrationTest is Test {
     (uint8 v, bytes32 r, bytes32 s) = vm.sign(SIGNER_KEY, digest);
     vm.prank(WHITEHAT);
     submissions.markRevealed(submissionId, REPORT, EVIDENCE, abi.encodePacked(r, s, v));
+  }
+
+  function test_LaterAcceptanceWaitsForEarlierFinalArbitrationRuling() public {
+    uint256 first = _submission();
+    uint256 bountyId = submissions.getSubmission(first).bountyId;
+    vm.prank(COMPANY);
+    submissions.reject{value: 0.02 ether}(first, REPORT, REPORT);
+    uint256 second = _reportForBounty(bountyId);
+    vm.prank(COMPANY);
+    submissions.accept(second);
+    assertEq(escrow.claimableRewards(WHITEHAT), 0);
+    arbitration.sponsorFees{value: arbitration.levelFee(1)}(first);
+    vm.prank(WHITEHAT);
+    submissions.dispute{value: 0.03 ether}(first, REPORT);
+    uint256 id = arbitration.disputeForSubmission(first);
+    _normal(id, true);
+    assertEq(escrow.claimableRewards(WHITEHAT), 0);
+    _finish(id);
+    assertEq(uint8(submissions.getSubmission(first).status), uint8(ISubmissions.Status.Paid));
+    assertEq(uint8(submissions.getSubmission(second).status), uint8(ISubmissions.Status.Closed));
+    assertEq(escrow.claimableRewards(WHITEHAT), 1 ether);
+    assertEq(escrow.pendingCount(bountyId), 0);
+  }
+
+  function test_EarlierAdministrativeAbortReleasesLaterAcceptedReward() public {
+    uint256 first = _submission();
+    uint256 bountyId = submissions.getSubmission(first).bountyId;
+    vm.prank(COMPANY);
+    submissions.reject{value: 0.02 ether}(first, REPORT, REPORT);
+    uint256 second = _reportForBounty(bountyId);
+    vm.prank(COMPANY);
+    submissions.accept(second);
+    arbitration.sponsorFees{value: arbitration.levelFee(1)}(first);
+    vm.prank(WHITEHAT);
+    submissions.dispute{value: 0.03 ether}(first, REPORT);
+    uint256 id = arbitration.disputeForSubmission(first);
+    randomness.setUnavailable(true);
+    arbitration.requestPanel(arbitration.getDispute(id).roundId);
+    assertEq(uint8(arbitration.getDispute(id).status), uint8(T.DisputeStatus.AbortedNoRuling));
+    assertTrue(arbitration.deliverRuling(id));
+    assertEq(uint8(submissions.getSubmission(first).status), uint8(ISubmissions.Status.Closed));
+    assertEq(uint8(submissions.getSubmission(second).status), uint8(ISubmissions.Status.Paid));
+    assertEq(escrow.claimableRewards(WHITEHAT), 1 ether);
+    assertEq(escrow.pendingCount(bountyId), 0);
   }
 
   function _open() internal returns (uint256 disputeId) {

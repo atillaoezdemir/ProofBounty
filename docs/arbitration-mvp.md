@@ -274,3 +274,18 @@ Current follow-up validation: 140 root tests (137 Solidity, 3 node:test), root T
 isolated arbitration demo pass. The updated runtime is 23,051 bytes. The local preview additionally
 passes 22 frontend tests, 7 relay tests and 4 Chromium tests; see local-development.md for Docker,
 reset and actual wallet/relay test boundaries. Earlier verification numbers above are historical.
+
+## Combined MR verification on 2026-12-28
+
+Integrated !6 (escrow), !8/!9 (D-13 and parallel appeals), and !10 (acceptance bonds).
+Tests and the viem demo now accept each bounty with 1% of its reward before committing without ETH.
+New acceptances stop when a valid reward candidate exists; unused acceptance bonds can then be reclaimed
+even while earlier appeals keep the reward locked. Escrow retains pull reward settlement and cancels
+a withdrawal notice when a new pending report is registered. Company withdrawals retain !6's direct
+transfer and rollback behavior.
+
+Validation: 169 root tests (166 Solidity, 3 node:test), 22 frontend tests, 7 relay tests, frontend
+production build and root TypeScript check. Real-contract regressions cover earlier final rulings
+and administrative aborts releasing the correct commit-priority reward. The separate D-14 timeout
+policy, legacy listing submissionBond field, frontend/relay bounty acceptance gating, public testnet
+and economic deployment inputs remain open; this integration does not complete issue #18.

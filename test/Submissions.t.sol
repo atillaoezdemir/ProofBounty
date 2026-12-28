@@ -373,6 +373,50 @@ contract SubmissionsTest is Test {
     assertEq(arbitration.openedCount(), 0);
   }
 
+  function test_CandidateBlocksAcceptanceAndReleasesUnusedBondBeforePayout() public {
+    vm.prank(OTHER);
+    submissions.acceptBounty{value: SUBMISSION_BOND}(BOUNTY_ID);
+    (uint256 first, uint256 second) = _acceptedBehindRejectionWithUnusedBond();
+    vm.prank(WHITEHAT);
+    vm.expectRevert(Submissions.BountyNotOpen.selector);
+    submissions.acceptBounty{value: SUBMISSION_BOND}(BOUNTY_ID);
+    vm.prank(OTHER);
+    submissions.reclaimAcceptanceBond(BOUNTY_ID);
+    assertEq(submissions.acceptedBondOf(BOUNTY_ID, OTHER), 0);
+    assertEq(submissions.claimableBonds(OTHER), SUBMISSION_BOND);
+    assertEq(escrow.payoutCount(), 0);
+    _expire(first);
+    submissions.finalize(first);
+    _assertStatus(second, ISubmissions.Status.Paid);
+  }
+
+  function _acceptedBehindRejectionWithUnusedBond() private returns (uint256 first, uint256 second) {
+    // OTHER's unused acceptance coexists with two committed reports.
+    first = _commit(WHITEHAT);
+    second = _commit(WHITEHAT);
+    _reveal(first, WHITEHAT);
+    _reject(first);
+    _reveal(second, WHITEHAT);
+    vm.prank(COMPANY);
+    submissions.accept(second);
+    _assertStatus(second, ISubmissions.Status.Accepted);
+  }
+
+  function test_UnusedAcceptanceReclaimedAfterAnotherWhitehatIsPaid() public {
+    vm.prank(OTHER);
+    submissions.acceptBounty{value: SUBMISSION_BOND}(BOUNTY_ID);
+    uint256 id = _commit(WHITEHAT);
+    _reveal(id, WHITEHAT);
+    vm.prank(COMPANY);
+    submissions.accept(id);
+    vm.prank(OTHER);
+    submissions.reclaimAcceptanceBond(BOUNTY_ID);
+    assertEq(submissions.claimableBonds(OTHER), SUBMISSION_BOND);
+    vm.prank(OTHER);
+    vm.expectRevert(Submissions.NoAcceptedBond.selector);
+    submissions.reclaimAcceptanceBond(BOUNTY_ID);
+  }
+
   function _acceptedBehindRejection() private returns (uint256 first, uint256 second) {
     first = _commit(WHITEHAT);
     second = _commit(OTHER);
